@@ -1,4 +1,33 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_scan_limit() -> usize {
+    15
+}
+
+fn default_max_targets() -> usize {
+    50
+}
+
+fn default_ttl() -> u64 {
+    300
+}
+
+fn default_min_profit() -> i64 {
+    1
+}
+
+fn default_min_orders() -> usize {
+    1
+}
+
+fn default_trade_limit() -> usize {
+    50
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CatalogItem {
@@ -6,6 +35,326 @@ pub struct CatalogItem {
     pub url_name: String,
     pub item_name: String,
     pub thumb: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub max_rank: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SetPart {
+    pub set_url_name: String,
+    pub part_url_name: String,
+    pub part_name: String,
+    pub quantity: u32,
+    pub thumb: Option<String>,
+    pub ducats: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrimeSetRecipe {
+    pub set_url_name: String,
+    pub set_name: String,
+    pub tags: Vec<String>,
+    pub ducats: Option<i64>,
+    pub trading_tax: Option<i64>,
+    pub parts: Vec<SetPart>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum OrderSide {
+    Buy,
+    Sell,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum UserStatus {
+    InGame,
+    Online,
+    Offline,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum OnlineScope {
+    #[default]
+    InGame, // user_status == InGame
+    Online, // user_status == InGame | Online
+    All,    // includes Offline
+}
+
+impl OnlineScope {
+    pub fn matches(self, status: UserStatus) -> bool {
+        match self {
+            OnlineScope::InGame => status == UserStatus::InGame,
+            OnlineScope::Online => matches!(status, UserStatus::InGame | UserStatus::Online),
+            OnlineScope::All => true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarketOrder {
+    pub id: String,
+    pub url_name: String,
+    pub order_type: OrderSide,
+    pub platinum: i64,
+    pub quantity: i64,
+    pub per_trade: i64,
+    pub rank: i64, // -1 when unranked / non-ranked item
+    #[serde(default)]
+    pub subtype: Option<String>,
+    #[serde(default)]
+    pub amber_stars: Option<i64>,
+    #[serde(default)]
+    pub cyan_stars: Option<i64>,
+    pub visible: bool,
+    pub user_status: UserStatus,
+    pub ingame_name: String,
+    pub platform: String,
+    #[serde(default = "default_true")]
+    pub crossplay: bool,
+    pub reputation: i64,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpreadOpportunity {
+    pub url_name: String,
+    pub item_name: String,
+    pub rank: i64,
+    pub subtype: Option<String>,
+    pub amber_stars: Option<i64>,
+    pub cyan_stars: Option<i64>,
+    pub variant_label: Option<String>,
+    pub tags: Vec<String>,
+    pub best_buy: i64,
+    pub best_sell: i64,
+    pub second_buy: Option<i64>,
+    pub second_sell: Option<i64>,
+    pub spread_plat: i64,
+    pub executable_spread_plat: i64,
+    pub roi_pct: f64,
+    pub buy_order_count: usize,
+    pub sell_order_count: usize,
+    pub buy_quantity: i64,
+    pub sell_quantity: i64,
+    pub volume_48h: Option<i64>,
+    pub avg_price_48h: Option<f64>,
+    pub outlier_warning: bool,
+    pub liquidity_score: f64,
+    pub fetched_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArbitragePartBreakdown {
+    pub part_url_name: String,
+    pub part_name: String,
+    pub quantity: u32,
+    pub unit_min_sell_plat: Option<i64>,
+    pub total_cost_plat: Option<i64>,
+    pub available_sell_qty: i64,
+    pub best_buy_plat: Option<i64>,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetArbitrageOpportunity {
+    pub set_url_name: String,
+    pub set_name: String,
+    pub complete: bool,
+    pub parts_buy_cost_plat: Option<i64>,
+    pub parts_bid_cost_plat: Option<i64>,
+    pub set_best_sell: Option<i64>,
+    pub set_best_buy: Option<i64>,
+    pub profit_plat: Option<i64>,
+    pub roi_pct: Option<f64>,
+    pub instant_profit_plat: Option<i64>,
+    pub instant_roi_pct: Option<f64>,
+    pub missing_parts: Vec<String>,
+    pub parts: Vec<ArbitragePartBreakdown>,
+    pub fetched_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WatchlistItemStatus {
+    pub url_name: String,
+    pub item_name: Option<String>,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub is_set: bool,
+    pub added_at: i64,
+    pub last_scanned_at: Option<i64>,
+    pub order_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanItemError {
+    pub url_name: String,
+    pub stage: String, // "set_recipe" | "orders" | "stats"
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanReport {
+    pub requested_items: usize,
+    pub expanded_targets: usize,
+    pub fetched_from_api: usize,
+    pub served_from_cache: usize,
+    pub sets_resolved: usize,
+    pub target_items: Vec<String>,
+    pub truncated_to_max_targets: bool,
+    pub aborted_rate_limited: bool,
+    pub errors: Vec<ScanItemError>,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrdersResponse {
+    pub url_name: String,
+    pub fetched_at: Option<i64>,
+    pub orders: Vec<MarketOrder>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SpreadSort {
+    #[default]
+    Profit,
+    Roi,
+    Liquidity,
+    Volume,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ArbitrageSort {
+    #[default]
+    Profit,
+    Roi,
+    InstantProfit,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanMode {
+    Watchlist,
+    Items,
+    Category,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanRequest {
+    pub mode: ScanMode,
+    #[serde(default)]
+    pub url_names: Vec<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub sets_only: bool,
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default = "default_scan_limit")]
+    pub limit: usize, // clamped 1..=50, default 15
+    #[serde(default = "default_max_targets")]
+    pub max_targets: usize, // clamped 1..=100, default 50
+    #[serde(default = "default_true")]
+    pub include_set_parts: bool,
+    #[serde(default)]
+    pub include_stats: bool,
+    #[serde(default = "default_ttl")]
+    pub ttl_seconds: u64, // default 300
+    #[serde(default)]
+    pub force_refresh: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpreadQuery {
+    #[serde(default)]
+    pub status: OnlineScope,
+    #[serde(default = "default_min_profit")]
+    pub min_profit: i64,
+    #[serde(default)]
+    pub min_roi: f64,
+    #[serde(default = "default_min_orders")]
+    pub min_orders: usize,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default, alias = "q")]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub watchlist_only: bool,
+    #[serde(default)]
+    pub sort: SpreadSort,
+    #[serde(default = "default_trade_limit")]
+    pub limit: usize,
+}
+
+impl Default for SpreadQuery {
+    fn default() -> Self {
+        Self {
+            status: OnlineScope::InGame,
+            min_profit: 1,
+            min_roi: 0.0,
+            min_orders: 1,
+            tag: None,
+            query: None,
+            watchlist_only: false,
+            sort: SpreadSort::Profit,
+            limit: 50,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArbitrageQuery {
+    #[serde(default)]
+    pub status: OnlineScope,
+    #[serde(default = "default_min_profit")]
+    pub min_profit: i64,
+    #[serde(default)]
+    pub min_roi: f64,
+    #[serde(default)]
+    pub include_incomplete: bool,
+    #[serde(default)]
+    pub watchlist_only: bool,
+    #[serde(default, alias = "q")]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub sort: ArbitrageSort,
+    #[serde(default = "default_trade_limit")]
+    pub limit: usize,
+}
+
+impl Default for ArbitrageQuery {
+    fn default() -> Self {
+        Self {
+            status: OnlineScope::InGame,
+            min_profit: 1,
+            min_roi: 0.0,
+            include_incomplete: false,
+            watchlist_only: false,
+            query: None,
+            sort: ArbitrageSort::Profit,
+            limit: 50,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpreadTradesResponse {
+    pub opportunities: Vec<SpreadOpportunity>,
+    pub total: usize,
+    pub status: OnlineScope,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArbitrageTradesResponse {
+    pub opportunities: Vec<SetArbitrageOpportunity>,
+    pub total: usize,
+    pub status: OnlineScope,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,9 +393,9 @@ pub struct ApiStatsResponse {
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct ApiStatsPayload {
     #[serde(default)]
-    pub statistics_closed: std::collections::BTreeMap<String, Vec<StatPoint>>,
+    pub statistics_closed: BTreeMap<String, Vec<StatPoint>>,
     #[serde(default)]
-    pub statistics_live: std::collections::BTreeMap<String, Vec<StatPoint>>,
+    pub statistics_live: BTreeMap<String, Vec<StatPoint>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,6 +1,7 @@
 # Rust
 /target/
 /.cargo/config.toml
+/dist/
 
 # Data & caches
 data/

@@ -1,174 +1,73 @@
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
-use tower_http::services::{ServeDir, ServeFile};
+use anyhow::bail;
 use wfm_core::{
-    DEFAULT_RPS, DEFAULT_USER_AGENT, MarketStore, SeriesQuery, StatsResponse, WfmClient, summarize,
+    DEFAULT_RPS, DEFAULT_USER_AGENT, Error as CoreError, MarketStore, ScanMode, ScanRequest,
+    WfmClient, run_scan,
 };
+use wfm_web::{AppState, build_router, export_static_site};
 
-#[derive(Clone)]
-struct AppState {
-    client: Arc<WfmClient>,
-    store: Arc<MarketStore>,
+const STARTER_PRIME_SETS: [&str; 5] = [
+    "wisp_prime_set",
+    "gauss_prime_set",
+    "glaive_prime_set",
+    "nikana_prime_set",
+    "mesa_prime_set",
+];
+
+struct CliArgs {
+    export_static: Option<PathBuf>,
+    skip_fetch: bool,
 }
 
-struct AppError(StatusCode, String);
+fn parse_cli_args() -> anyhow::Result<CliArgs> {
+    let mut export_static = None;
+    let mut skip_fetch = std::env::var("WFM_SKIP_FETCH")
+        .ok()
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
 
-impl IntoResponse for AppError {
-    fn into_response(self) -> Response {
-        (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response()
-    }
-}
-
-impl From<wfm_core::Error> for AppError {
-    fn from(err: wfm_core::Error) -> Self {
-        match &err {
-            wfm_core::Error::Api { status, .. } => {
-                let code = StatusCode::from_u16(*status).unwrap_or(StatusCode::BAD_GATEWAY);
-                Self(code, err.to_string())
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--export-static" => {
+                let Some(dir) = args.next() else {
+                    bail!("--export-static requires an output directory argument");
+                };
+                export_static = Some(PathBuf::from(dir));
             }
-            _ => Self(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+            "--skip-fetch" => {
+                skip_fetch = true;
+            }
+            other => {
+                bail!("unknown argument: {other}");
+            }
         }
     }
+
+    Ok(CliArgs {
+        export_static,
+        skip_fetch,
+    })
 }
 
-#[derive(Deserialize)]
-struct SearchParams {
-    #[serde(default)]
-    q: String,
-    #[serde(default = "default_limit")]
-    limit: usize,
-}
-
-fn default_limit() -> usize {
-    25
-}
-
-#[derive(Deserialize)]
-struct StatsParams {
-    #[serde(default = "default_source")]
-    source: String,
-    #[serde(default = "default_window")]
-    window: String,
-    #[serde(default = "default_order_type")]
-    order_type: String,
-    #[serde(default = "default_mod_rank")]
-    mod_rank: i64,
-    #[serde(default)]
-    refresh: bool,
-}
-
-fn default_source() -> String {
-    "closed".to_string()
-}
-fn default_window() -> String {
-    "90days".to_string()
-}
-fn default_order_type() -> String {
-    "closed".to_string()
-}
-fn default_mod_rank() -> i64 {
-    -1
-}
-
-#[derive(Serialize)]
-struct RefreshResponse {
-    saved: usize,
-}
-
-async fn health() -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "ok": true }))
-}
-
-async fn search_items(
-    State(state): State<AppState>,
-    Query(params): Query<SearchParams>,
-) -> Result<Json<Vec<wfm_core::CatalogItem>>, AppError> {
-    let limit = params.limit.clamp(1, 100);
-    let items = state.store.search_catalog(&params.q, limit)?;
-    Ok(Json(items))
-}
-
-async fn refresh_catalog(State(state): State<AppState>) -> Result<Json<RefreshResponse>, AppError> {
-    let items = state.client.fetch_catalog().await?;
-    let saved = state.store.save_catalog(&items)?;
-    Ok(Json(RefreshResponse { saved }))
-}
-
-async fn get_watchlist(
-    State(state): State<AppState>,
-) -> Result<Json<Vec<wfm_core::WatchlistEntry>>, AppError> {
-    let list = state.store.list_watchlist()?;
-    Ok(Json(list))
-}
-
-async fn fetch_item_stats(
-    State(state): State<AppState>,
-    Path(url_name): Path<String>,
-) -> Result<Json<RefreshResponse>, AppError> {
-    let payload = state.client.fetch_statistics(&url_name).await?;
-    let saved = state.store.save_statistics(&url_name, &payload)?;
-    Ok(Json(RefreshResponse { saved }))
-}
-
-async fn get_stats(
-    State(state): State<AppState>,
-    Path(url_name): Path<String>,
-    Query(params): Query<StatsParams>,
-) -> Result<Json<StatsResponse>, AppError> {
-    let mut query = SeriesQuery {
-        source: params.source,
-        window: params.window,
-        order_type: params.order_type,
-        mod_rank: params.mod_rank,
+fn load_example_watchlist(path: &Path) -> Vec<String> {
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return Vec::new();
     };
-
-    if params.refresh {
-        let payload = state.client.fetch_statistics(&url_name).await?;
-        state.store.save_statistics(&url_name, &payload)?;
-    }
-
-    let mut available_ranks = state
-        .store
-        .available_ranks(&url_name, &query.source, &query.window)?;
-    let mut points = state.store.load_series(&url_name, &query)?;
-
-    // If nothing is cached locally yet, fetch once from warframe.market.
-    if points.is_empty() && available_ranks.is_empty() && !params.refresh {
-        let payload = state.client.fetch_statistics(&url_name).await?;
-        state.store.save_statistics(&url_name, &payload)?;
-        available_ranks = state
-            .store
-            .available_ranks(&url_name, &query.source, &query.window)?;
-        points = state.store.load_series(&url_name, &query)?;
-    }
-
-    // If requested rank has no data (e.g. a mod defaulting to -1), snap to the highest available rank.
-    if points.is_empty()
-        && let Some(&rank) = available_ranks.last()
-    {
-        query.mod_rank = rank;
-        points = state.store.load_series(&url_name, &query)?;
-    }
-
-    let summary = summarize(&url_name, &query, &points);
-    Ok(Json(StatsResponse {
-        url_name,
-        summary,
-        points,
-        available_ranks,
-    }))
+    contents
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_string)
+        .collect()
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let cli = parse_cli_args()?;
+
     let db_path = std::env::var("WFM_DB_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("data/market.db"));
@@ -181,27 +80,126 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or(DEFAULT_RPS);
     let user_agent =
         std::env::var("WFM_USER_AGENT").unwrap_or_else(|_| DEFAULT_USER_AGENT.to_string());
+
+    let client = Arc::new(WfmClient::new(rps, &user_agent)?);
+    let store = Arc::new(MarketStore::open(&db_path)?);
+
+    if let Some(out_dir) = cli.export_static {
+        let mut last_report = None;
+        if !cli.skip_fetch {
+            match client.fetch_catalog().await {
+                Ok(items) => {
+                    let saved = store.save_catalog(&items)?;
+                    println!("Catalog updated: {saved} items");
+                }
+                Err(err) => {
+                    eprintln!("warning: catalog refresh failed: {err}");
+                }
+            }
+
+            for slug in STARTER_PRIME_SETS {
+                let _ = store.add_watchlist_item(slug, Some("prime_set"));
+            }
+            for slug in load_example_watchlist(Path::new("items.example.txt")) {
+                let _ = store.add_watchlist_item(&slug, None);
+            }
+            if let Ok(prime_sets) = store.search_catalog_filtered("", Some("prime"), true, 10) {
+                for item in prime_sets.into_iter().take(5) {
+                    let _ = store.add_watchlist_item(&item.url_name, Some("prime_set"));
+                }
+            }
+
+            let max_targets = std::env::var("WFM_EXPORT_MAX_TARGETS")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(50)
+                .clamp(1, 100);
+
+            let scan_req = ScanRequest {
+                mode: ScanMode::Watchlist,
+                url_names: Vec::new(),
+                tag: None,
+                sets_only: false,
+                query: None,
+                limit: 20,
+                max_targets,
+                include_set_parts: true,
+                include_stats: false,
+                ttl_seconds: 300,
+                force_refresh: false,
+            };
+
+            match run_scan(&client, &store, &scan_req).await {
+                Ok(report) => {
+                    println!(
+                        "Scan done: {} fetched, {} cached, {} errors ({:.1}s)",
+                        report.fetched_from_api,
+                        report.served_from_cache,
+                        report.errors.len(),
+                        report.duration_ms as f64 / 1000.0
+                    );
+                    let aborted = report.aborted_rate_limited;
+                    last_report = Some(report);
+
+                    if !aborted {
+                        let seed_slugs = store.watchlist_url_names().unwrap_or_default();
+                        for slug in seed_slugs.into_iter().take(12) {
+                            let has_90d = store
+                                .available_ranks(&slug, "closed", "90days")
+                                .map(|r| !r.is_empty())
+                                .unwrap_or(false);
+                            if has_90d {
+                                continue;
+                            }
+                            match client.fetch_statistics(&slug).await {
+                                Ok(payload) => {
+                                    let _ = store.save_statistics(&slug, &payload);
+                                }
+                                Err(CoreError::Api {
+                                    status: 429,
+                                    message,
+                                }) => {
+                                    eprintln!(
+                                        "warning: stats fetch halted on HTTP 429 for {slug}: {message}"
+                                    );
+                                    break;
+                                }
+                                Err(err) => {
+                                    eprintln!("warning: stats fetch failed for {slug}: {err}");
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(err) => {
+                    eprintln!("warning: scan failed: {err}");
+                }
+            }
+        }
+
+        let meta = export_static_site(
+            &store,
+            rps,
+            &user_agent,
+            last_report,
+            &web_dir,
+            &out_dir,
+        )?;
+        println!(
+            "Exported static site to {} ({} items, {} catalog items)",
+            out_dir.display(),
+            meta.scanned_items_count,
+            meta.catalog_count
+        );
+        return Ok(());
+    }
+
     let addr: SocketAddr = std::env::var("WFM_BIND")
         .unwrap_or_else(|_| "127.0.0.1:8080".to_string())
         .parse()?;
 
-    let state = AppState {
-        client: Arc::new(WfmClient::new(rps, &user_agent)?),
-        store: Arc::new(MarketStore::open(&db_path)?),
-    };
-
-    let static_service =
-        ServeDir::new(&web_dir).not_found_service(ServeFile::new(web_dir.join("index.html")));
-
-    let app = Router::new()
-        .route("/api/health", get(health))
-        .route("/api/items", get(search_items))
-        .route("/api/items/refresh", post(refresh_catalog))
-        .route("/api/watchlist", get(get_watchlist))
-        .route("/api/fetch/{url_name}", post(fetch_item_stats))
-        .route("/api/stats/{url_name}", get(get_stats))
-        .with_state(state)
-        .fallback_service(static_service);
+    let state = AppState::new(client, store);
+    let app = build_router(state, &web_dir);
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("wfm-web listening on http://{addr}");

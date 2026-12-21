@@ -4,70 +4,565 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Warframe Market Trends</title>
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none'%3E%3Cpath d='M14 2L25 14L14 26L3 14L14 2Z' stroke='%23e2a84b' stroke-width='2'/%3E%3Cpath d='M14 7L20 14L14 21L8 14L14 7Z' stroke='%23f0ece4' stroke-width='1.5'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <span class="dot"></span>
-      <h1>Warframe Market Trends</h1>
-    </div>
-    <div class="actions">
-      <button id="refresh-catalog-btn" type="button" class="btn secondary">Refresh Catalog</button>
+    <div class="topbar-inner">
+      <div class="brand">
+        <svg class="brand-mark" width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <path d="M14 2L25 14L14 26L3 14L14 2Z" stroke="#e2a84b" stroke-width="1.75" stroke-linejoin="round" />
+          <path d="M14 7L20 14L14 21L8 14L14 7Z" stroke="#f0ece4" stroke-width="1.4" stroke-linejoin="round" />
+          <path d="M14 2V7M14 21V26M3 14H8M20 14H25" stroke="#e2a84b" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+        <div class="brand-text">
+          <h1>Warframe Market Trends</h1>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div id="health-pill" class="health-pill" aria-live="polite">
+          <span id="health-rps" class="tabular">1.5 req/s</span>
+          <span class="pill-sep" aria-hidden="true">/</span>
+          <span id="health-catalog" class="tabular">0 catalog items</span>
+        </div>
+        <button id="refresh-catalog-btn" type="button" class="btn btn-secondary">
+          <svg class="btn-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M13.5 8A5.5 5.5 0 1 1 12 4.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            <path d="M12.5 1.8V4.6H9.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>Refresh Catalog</span>
+        </button>
+      </div>
     </div>
   </header>
 
-  <main class="layout">
-    <aside class="sidebar">
-      <section class="panel">
-        <label class="label" for="search-input">Find item</label>
-        <div class="row">
-          <input id="search-input" type="search" placeholder="nikana prime, blind rage..." autocomplete="off" />
-        </div>
-        <ul id="search-results" class="list"></ul>
-      </section>
-
-      <section class="panel">
-        <div class="panel-header">
-          <span class="label">Tracked Items</span>
-        </div>
-        <ul id="watchlist" class="list">
-          <li class="muted">No items fetched yet.</li>
-        </ul>
-      </section>
-    </aside>
-
-    <section class="content">
-      <div class="toolbar">
-        <div>
-          <h2 id="item-title">Select an item</h2>
-          <p id="item-subtitle" class="muted">Search or pick a tracked item to inspect price history.</p>
-        </div>
-        <div class="controls">
-          <select id="window-select" aria-label="Time window">
-            <option value="90days">90 Days</option>
-            <option value="48hours">48 Hours</option>
-          </select>
-          <select id="rank-select" aria-label="Mod rank" hidden></select>
-          <button id="refresh-item-btn" type="button" class="btn" disabled>Fetch Latest</button>
-        </div>
+  <div class="app-shell">
+    <nav class="workspace-nav" aria-label="Trading Views">
+      <div class="tab-list" role="tablist" aria-label="Dashboard sections">
+        <button
+          id="tab-spreads"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="view-spreads"
+          class="tab-btn is-active"
+          data-tab="spreads"
+        >
+          <span>Spread Flips</span>
+          <span id="tab-count-spreads" class="tab-count tabular">0</span>
+        </button>
+        <button
+          id="tab-arbitrage"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="view-arbitrage"
+          class="tab-btn"
+          data-tab="arbitrage"
+          tabindex="-1"
+        >
+          <span>Prime Set Arbitrage</span>
+          <span id="tab-count-arbitrage" class="tab-count tabular">0</span>
+        </button>
+        <button
+          id="tab-scanner"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="view-scanner"
+          class="tab-btn"
+          data-tab="scanner"
+          tabindex="-1"
+        >
+          <span>Watchlist &amp; Scanner</span>
+          <span id="tab-count-watchlist" class="tab-count tabular">0</span>
+        </button>
       </div>
 
-      <div class="cards">
-        <div class="card"><span class="label">Median</span><strong id="stat-median">—</strong></div>
-        <div class="card"><span class="label">Average</span><strong id="stat-avg">—</strong></div>
-        <div class="card"><span class="label">Range</span><strong id="stat-range">—</strong></div>
-        <div class="card"><span class="label">Total Vol</span><strong id="stat-vol">—</strong></div>
-        <div class="card"><span class="label">Period Δ</span><strong id="stat-change">—</strong></div>
-      </div>
+      <p id="global-status" class="global-status" role="status" aria-live="polite"></p>
+    </nav>
 
-      <div class="chart-panel">
-        <canvas id="trend-chart" width="960" height="360"></canvas>
-        <p id="status-line" class="status"></p>
-      </div>
-    </section>
-  </main>
+    <div id="workspace-layout" class="workspace-layout">
+      <main class="workspace-main">
+        <!-- View 1: Spread Flips -->
+        <section
+          id="view-spreads"
+          role="tabpanel"
+          aria-labelledby="tab-spreads"
+          class="workspace-panel"
+        >
+          <div class="panel-head">
+            <div class="panel-title-group">
+              <h2>Spread Flips</h2>
+              <p class="panel-desc">Ranked buy-bid to sell-ask platinum spreads grouped strictly by exact item rank, relic subtype, and Ayatan stars.</p>
+            </div>
+            <div class="panel-meta">
+              <span id="spreads-summary" class="meta-text tabular">0 opportunities</span>
+            </div>
+          </div>
 
-  <script src="/app.js"></script>
+          <form id="spread-filters" class="filter-bar" autocomplete="off">
+            <div class="field">
+              <label for="spread-status">Trader Status</label>
+              <select id="spread-status">
+                <option value="ingame">In-Game Only</option>
+                <option value="online">Online + In-Game</option>
+                <option value="all">All (incl. Offline)</option>
+              </select>
+            </div>
+            <div class="field field-num">
+              <label for="spread-min-profit">Min Profit (p)</label>
+              <input id="spread-min-profit" type="number" min="0" step="1" value="1" />
+            </div>
+            <div class="field field-num">
+              <label for="spread-min-roi">Min ROI (%)</label>
+              <input id="spread-min-roi" type="number" min="0" step="5" value="0" />
+            </div>
+            <div class="field field-num">
+              <label for="spread-min-orders">Min Depth</label>
+              <input id="spread-min-orders" type="number" min="1" step="1" value="1" />
+            </div>
+            <div class="field">
+              <label for="spread-tag">Tag</label>
+              <select id="spread-tag">
+                <option value="">All Tags</option>
+                <option value="prime">Prime</option>
+                <option value="set">Sets</option>
+                <option value="mod">Mods</option>
+                <option value="arcane_enhancement">Arcanes</option>
+                <option value="relic">Relics</option>
+                <option value="ayatan_sculpture">Ayatan</option>
+              </select>
+            </div>
+            <div class="field field-grow">
+              <label for="spread-query">Filter Name</label>
+              <input id="spread-query" type="search" placeholder="Search item or slug..." />
+            </div>
+            <div class="field">
+              <label for="spread-sort">Sort By</label>
+              <select id="spread-sort">
+                <option value="profit">Spread Profit</option>
+                <option value="roi">ROI %</option>
+                <option value="liquidity">Liquidity Score</option>
+                <option value="volume">48h Volume</option>
+              </select>
+            </div>
+            <label class="toggle-field" for="spread-watchlist-only">
+              <input id="spread-watchlist-only" type="checkbox" />
+              <span>Watchlist only</span>
+            </label>
+          </form>
+
+          <div id="spreads-empty" class="empty-state" hidden>
+            <h3>No spread opportunities cached yet</h3>
+            <p>Local trade rankings are computed from cached warframe.market order books without background polling. Start with a quick catalog refresh or scan your first Prime set batch.</p>
+            <div class="empty-actions">
+              <button type="button" class="btn btn-primary" data-action="quick-scan-prime">Load &amp; Scan Sample Prime Sets</button>
+              <button type="button" class="btn btn-secondary" data-action="goto-scanner">Open Watchlist &amp; Scanner</button>
+              <button type="button" class="btn btn-secondary" data-action="refresh-catalog">Refresh Catalog</button>
+            </div>
+          </div>
+
+          <div id="spreads-table-wrap" class="table-scroll">
+            <table class="data-table" aria-label="Buy and sell spread flip opportunities">
+              <thead>
+                <tr>
+                  <th scope="col">Item &amp; Variant</th>
+                  <th scope="col" class="num">Best Bid</th>
+                  <th scope="col" class="num">Best Ask</th>
+                  <th scope="col" class="num">Spread</th>
+                  <th scope="col" class="num">Exec (-2p)</th>
+                  <th scope="col" class="num">ROI</th>
+                  <th scope="col" class="num">Depth (B/S)</th>
+                  <th scope="col" class="num">48h Vol</th>
+                  <th scope="col" class="col-action">Watch</th>
+                </tr>
+              </thead>
+              <tbody id="spreads-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- View 2: Prime Set Arbitrage -->
+        <section
+          id="view-arbitrage"
+          role="tabpanel"
+          aria-labelledby="tab-arbitrage"
+          class="workspace-panel"
+          hidden
+        >
+          <div class="panel-head">
+            <div class="panel-title-group">
+              <h2>Prime Set Arbitrage</h2>
+              <p class="panel-desc">Compares real multi-quantity sell-order fill cost for all required parts against the complete Prime set ask and instant-dump bid.</p>
+            </div>
+            <div class="panel-meta">
+              <span id="arbitrage-summary" class="meta-text tabular">0 sets</span>
+            </div>
+          </div>
+
+          <form id="arb-filters" class="filter-bar" autocomplete="off">
+            <div class="field">
+              <label for="arb-status">Trader Status</label>
+              <select id="arb-status">
+                <option value="ingame">In-Game Only</option>
+                <option value="online">Online + In-Game</option>
+                <option value="all">All (incl. Offline)</option>
+              </select>
+            </div>
+            <div class="field field-num">
+              <label for="arb-min-profit">Min Profit (p)</label>
+              <input id="arb-min-profit" type="number" min="-50" step="1" value="1" />
+            </div>
+            <div class="field field-num">
+              <label for="arb-min-roi">Min ROI (%)</label>
+              <input id="arb-min-roi" type="number" min="0" step="5" value="0" />
+            </div>
+            <div class="field field-grow">
+              <label for="arb-query">Filter Set</label>
+              <input id="arb-query" type="search" placeholder="Search Prime set..." />
+            </div>
+            <div class="field">
+              <label for="arb-sort">Sort By</label>
+              <select id="arb-sort">
+                <option value="profit">Ask Profit</option>
+                <option value="roi">Ask ROI %</option>
+                <option value="instant_profit">Instant Bid Profit</option>
+              </select>
+            </div>
+            <label class="toggle-field" for="arb-include-incomplete">
+              <input id="arb-include-incomplete" type="checkbox" />
+              <span>Include incomplete</span>
+            </label>
+            <label class="toggle-field" for="arb-watchlist-only">
+              <input id="arb-watchlist-only" type="checkbox" />
+              <span>Watchlist only</span>
+            </label>
+          </form>
+
+          <div id="arbitrage-empty" class="empty-state" hidden>
+            <h3>No Prime set arbitrage routes match</h3>
+            <p>Arbitrage requires cached recipes and live order books for both the set and every constituent part. Scan a batch of Prime sets with part expansion enabled.</p>
+            <div class="empty-actions">
+              <button type="button" class="btn btn-primary" data-action="quick-scan-prime">Scan 10 Prime Sets Now</button>
+              <button type="button" class="btn btn-secondary" data-action="goto-scanner">Configure Custom Scan</button>
+            </div>
+          </div>
+
+          <div id="arbitrage-table-wrap" class="table-scroll">
+            <table class="data-table" aria-label="Prime set versus individual parts arbitrage">
+              <thead>
+                <tr>
+                  <th scope="col">Prime Set</th>
+                  <th scope="col" class="num">Parts Cost</th>
+                  <th scope="col" class="num">Set Ask</th>
+                  <th scope="col" class="num">Ask Profit</th>
+                  <th scope="col" class="num">Ask ROI</th>
+                  <th scope="col" class="num">Set Bid</th>
+                  <th scope="col" class="num">Instant Arb</th>
+                  <th scope="col" class="col-action">Watch</th>
+                </tr>
+              </thead>
+              <tbody id="arbitrage-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- View 3: Watchlist & On-Demand Scanner -->
+        <section
+          id="view-scanner"
+          role="tabpanel"
+          aria-labelledby="tab-scanner"
+          class="scanner-workspace"
+          hidden
+        >
+          <div class="workspace-panel">
+            <div class="panel-head">
+              <div class="panel-title-group">
+                <h2>On-Demand Scanner</h2>
+                <p class="panel-desc">Fetch fresh orders and Prime set recipes on explicit demand, paced politely to protect warframe.market rate limits.</p>
+              </div>
+              <div class="panel-meta">
+                <span id="scan-eta-badge" class="status-badge tabular">Estimated: ~10s at 1.5 req/s</span>
+              </div>
+            </div>
+
+            <form id="scan-form" class="scanner-form" autocomplete="off">
+              <div class="form-grid">
+                <div class="field">
+                  <label for="scan-mode">Scan Source</label>
+                  <select id="scan-mode">
+                    <option value="category">Category / Filter</option>
+                    <option value="watchlist">Pinned Watchlist</option>
+                    <option value="items">Selected Items</option>
+                  </select>
+                </div>
+
+                <div class="field" id="scan-tag-field">
+                  <label for="scan-tag">Category Tag</label>
+                  <select id="scan-tag">
+                    <option value="prime">prime</option>
+                    <option value="">All tags</option>
+                    <option value="set">set</option>
+                    <option value="mod">mod</option>
+                    <option value="arcane_enhancement">arcane_enhancement</option>
+                    <option value="relic">relic</option>
+                    <option value="ayatan_sculpture">ayatan_sculpture</option>
+                  </select>
+                </div>
+
+                <div class="field field-grow" id="scan-query-field">
+                  <label for="scan-query">Seed Query (optional)</label>
+                  <input id="scan-query" type="search" placeholder="e.g. wisp, blind_rage, arcane..." />
+                </div>
+
+                <div class="field field-grow" id="scan-items-field" hidden>
+                  <label for="scan-items-input">Item Slugs (comma-separated)</label>
+                  <input id="scan-items-input" type="text" placeholder="wisp_prime_set, blind_rage, nikana_prime_set" />
+                </div>
+              </div>
+
+              <div class="form-grid form-grid-bounds">
+                <div class="field field-num">
+                  <label for="scan-limit">Seed Limit (1–50)</label>
+                  <input id="scan-limit" type="number" min="1" max="50" value="10" />
+                </div>
+                <div class="field field-num">
+                  <label for="scan-max-targets">Max Targets (1–100)</label>
+                  <input id="scan-max-targets" type="number" min="1" max="100" value="50" />
+                </div>
+                <div class="field field-num">
+                  <label for="scan-ttl">Cache TTL (sec)</label>
+                  <input id="scan-ttl" type="number" min="0" max="86400" step="60" value="300" />
+                </div>
+              </div>
+
+              <div class="scanner-toggles">
+                <label class="toggle-field" for="scan-sets-only" id="scan-sets-only-wrap">
+                  <input id="scan-sets-only" type="checkbox" checked />
+                  <span>Sets only</span>
+                </label>
+                <label class="toggle-field" for="scan-include-parts">
+                  <input id="scan-include-parts" type="checkbox" checked />
+                  <span>Expand set parts</span>
+                </label>
+                <label class="toggle-field" for="scan-include-stats">
+                  <input id="scan-include-stats" type="checkbox" />
+                  <span>Fetch 48h/90d stats</span>
+                </label>
+                <label class="toggle-field" for="scan-force-refresh">
+                  <input id="scan-force-refresh" type="checkbox" />
+                  <span>Force refresh (bypass TTL)</span>
+                </label>
+              </div>
+
+              <div class="scanner-actions">
+                <button id="run-scan-btn" type="submit" class="btn btn-primary">
+                  <svg class="btn-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M5 3.2L12.5 8L5 12.8V3.2Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+                  </svg>
+                  <span id="run-scan-label">Run On-Demand Scan</span>
+                </button>
+                <span id="scan-eta-detail" class="meta-text"></span>
+              </div>
+            </form>
+
+            <div id="scan-report" class="scan-report" hidden aria-live="polite">
+              <div class="report-head">
+                <h3>Last Scan Report</h3>
+                <span id="report-duration" class="meta-text tabular"></span>
+              </div>
+              <div id="report-alert" class="alert-banner" hidden></div>
+              <dl id="report-metrics" class="report-metrics"></dl>
+              <div id="report-errors-wrap" class="report-errors" hidden>
+                <h4>Partial Errors</h4>
+                <ul id="report-errors-list" class="error-list"></ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="workspace-panel">
+            <div class="panel-head">
+              <div class="panel-title-group">
+                <h2>Watchlist &amp; Catalog</h2>
+                <p class="panel-desc">Search the local catalog to pin items or add starter Prime sets for repeatable one-click scans.</p>
+              </div>
+              <div class="panel-meta">
+                <button id="pin-starter-sets-btn" type="button" class="btn btn-secondary">Pin Starter Prime Sets</button>
+              </div>
+            </div>
+
+            <div class="catalog-search-bar">
+              <div class="field field-grow">
+                <label for="catalog-search-input">Search Catalog</label>
+                <input id="catalog-search-input" type="search" placeholder="Type item name (e.g. Wisp Prime, Blind Rage, Glaive)..." autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="catalog-search-tag">Tag</label>
+                <select id="catalog-search-tag">
+                  <option value="">All</option>
+                  <option value="prime">prime</option>
+                  <option value="set">set</option>
+                  <option value="mod">mod</option>
+                  <option value="arcane_enhancement">arcane_enhancement</option>
+                  <option value="relic">relic</option>
+                </select>
+              </div>
+              <label class="toggle-field" for="catalog-sets-only">
+                <input id="catalog-sets-only" type="checkbox" />
+                <span>Sets only</span>
+              </label>
+            </div>
+
+            <div id="catalog-results-wrap" class="catalog-results" hidden>
+              <ul id="catalog-results-list" class="catalog-list"></ul>
+            </div>
+
+            <div class="watchlist-section">
+              <div class="section-subhead">
+                <h3>Pinned Watchlist</h3>
+                <span id="watchlist-count-label" class="meta-text tabular">0 pinned</span>
+              </div>
+
+              <div id="watchlist-empty" class="empty-state" hidden>
+                <h3>Your watchlist is empty</h3>
+                <p>Search the catalog above or pin starter Prime sets so you can refresh your favorite flips in one click.</p>
+                <div class="empty-actions">
+                  <button type="button" class="btn btn-primary" data-action="pin-starter-sets">Pin Starter Prime Sets</button>
+                  <button type="button" class="btn btn-secondary" data-action="refresh-catalog">Refresh Catalog</button>
+                </div>
+              </div>
+
+              <div id="watchlist-table-wrap" class="table-scroll">
+                <table class="data-table" aria-label="Pinned watchlist items">
+                  <thead>
+                    <tr>
+                      <th scope="col">Item</th>
+                      <th scope="col">Type</th>
+                      <th scope="col" class="num">Orders</th>
+                      <th scope="col">Last Scanned</th>
+                      <th scope="col" class="col-action">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="watchlist-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Inline/Side Inspector (non-modal) -->
+      <aside id="inspector-panel" class="inspector-panel" aria-label="Item Order Book and Price History Inspector" hidden>
+        <div class="inspector-head">
+          <div class="inspector-title-wrap">
+            <h2 id="inspector-title">Select an item</h2>
+            <div class="inspector-subtitle-row">
+              <code id="inspector-slug" class="slug-code"></code>
+              <span id="inspector-variant" class="badge badge-accent" hidden></span>
+            </div>
+          </div>
+          <button id="inspector-close-btn" type="button" class="btn btn-ghost icon-only" aria-label="Close inspector">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="inspector-toolbar">
+          <span id="inspector-fetched-at" class="meta-text tabular">Not fetched yet</span>
+          <div class="inspector-actions">
+            <button id="inspector-pin-btn" type="button" class="btn btn-secondary">Pin</button>
+            <button id="inspector-refresh-btn" type="button" class="btn btn-primary">Refresh Orders</button>
+          </div>
+        </div>
+
+        <section class="inspector-section" aria-labelledby="inspector-book-heading">
+          <div class="section-subhead">
+            <h3 id="inspector-book-heading">Live Order Book</h3>
+            <span id="inspector-book-meta" class="meta-text tabular"></span>
+          </div>
+          <div class="orderbook-grid">
+            <div class="orderbook-col">
+              <div class="orderbook-col-head buy-head">Buy Bids</div>
+              <div class="table-scroll">
+                <table class="mini-table" aria-label="Top buy orders">
+                  <thead>
+                    <tr>
+                      <th scope="col">Trader</th>
+                      <th scope="col" class="num">Qty</th>
+                      <th scope="col" class="num">Plat</th>
+                    </tr>
+                  </thead>
+                  <tbody id="inspector-buys-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="orderbook-col">
+              <div class="orderbook-col-head sell-head">Sell Asks</div>
+              <div class="table-scroll">
+                <table class="mini-table" aria-label="Top sell orders">
+                  <thead>
+                    <tr>
+                      <th scope="col">Trader</th>
+                      <th scope="col" class="num">Qty</th>
+                      <th scope="col" class="num">Plat</th>
+                    </tr>
+                  </thead>
+                  <tbody id="inspector-sells-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="inspector-section" aria-labelledby="inspector-chart-heading">
+          <div class="section-subhead">
+            <h3 id="inspector-chart-heading">Closed Price History</h3>
+            <div class="chart-controls">
+              <select id="inspector-window" aria-label="Price history window">
+                <option value="90days">90 Days</option>
+                <option value="48hours">48 Hours</option>
+              </select>
+              <select id="inspector-rank" aria-label="Mod rank filter" hidden></select>
+              <button id="inspector-stats-refresh-btn" type="button" class="btn btn-secondary btn-sm">Sync Stats</button>
+            </div>
+          </div>
+
+          <dl class="stats-strip">
+            <div class="stat-item">
+              <dt>Median</dt>
+              <dd id="stat-median" class="tabular">n/a</dd>
+            </div>
+            <div class="stat-item">
+              <dt>Avg</dt>
+              <dd id="stat-avg" class="tabular">n/a</dd>
+            </div>
+            <div class="stat-item">
+              <dt>Range</dt>
+              <dd id="stat-range" class="tabular">n/a</dd>
+            </div>
+            <div class="stat-item">
+              <dt>Volume</dt>
+              <dd id="stat-vol" class="tabular">0</dd>
+            </div>
+            <div class="stat-item">
+              <dt>Change</dt>
+              <dd id="stat-change" class="tabular">n/a</dd>
+            </div>
+          </dl>
+
+          <div class="chart-wrap">
+            <svg id="trend-chart-svg" class="trend-svg" viewBox="0 0 420 200" role="img" aria-label="Historical price and volume chart"></svg>
+          </div>
+          <p id="inspector-stats-note" class="meta-text"></p>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
 </body>
 </html>
