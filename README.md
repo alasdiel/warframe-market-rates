@@ -147,7 +147,7 @@ Because `wfm-core` has zero web-framework (`axum`/`tower-http`) dependencies and
 2. Point `tauri.conf.json`'s `frontendDist` to `../web`.
 3. Expose `WfmClient`, `MarketStore`, `scanner`, and `trades` functions as `#[tauri::command]` handlers (ensuring `std::sync::MutexGuard<Connection>` is never held across `.await`).
 
-See [`docs/NICE_TO_HAVES.md`](docs/NICE_TO_HAVES.md) for the full desktop wrapper specification alongside near-term analytics enhancements.
+See [`docs/NICE_TO_HAVES.md`](docs/NICE_TO_HAVES.md) for the prioritized `P1`–`P3` roadmap covering trading analytics, workflow helpers, and low-priority annual event/patch seasonality tracking.
 
 ## Legacy Python CLI
 

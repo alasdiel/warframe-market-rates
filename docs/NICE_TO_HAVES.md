@@ -15,7 +15,7 @@ All items preserve the project's core invariants:
 |---|---|---|
 | **P1** | High-Value Near-Term | Deeper execution math, saved scan workflows, realized trade logging, exportable snapshots, and copy-ready whisper formatting |
 | **P2** | Workflow & Analytics Enhancements | Relic/Ducat/Endo valuation math, Vault/Baro divergence signals, and opt-in passive WebSocket order updates |
-| **P3** | Desktop / Ecosystem Expansion | Native `src-tauri` v2 desktop app, system tray alerts, and portable SQLite/release tooling |
+| **P3** | Annual Macro-Trends & External Catalysts *(Low Priority)* | Off-WFM worldstate/event/patch ingestion (e.g., *Plague Star*, *TennoCon*, *Prime Resurgence*, mainline patches), supply-shock badges, and >90-day year-over-year price history |
 
 ---
 
@@ -146,37 +146,55 @@ All items preserve the project's core invariants:
 
 ---
 
-## P3 — Desktop / Ecosystem Expansion
+## P3 — Annual Macro-Trends, Recurring Events & Major-Patch Catalysts *(Low Priority)*
 
-### 3.1 Tauri v2 Desktop App (`src-tauri`)
+Warframe's biggest year-long price swings are driven by **external game events and patches** that live outside `warframe.market` itself (e.g., *Plague Star* tanking Exodia arcane prices during the event and rebounding afterward, *Prime Resurgence* unvaulting specific Prime sets, *TennoCon* Baro relay spikes, and mainline balance patches shifting meta demand). These items are intentionally low priority relative to **P1** and **P2**, and consume zero `warframe.market` API budget.
+
+### 3.1 Off-WFM Event, Worldstate & Major-Patch Feed Ingestion
 
 - **Rationale:**
-  - `Cargo.toml` already reserves `# "src-tauri"` in `[workspace.members]`, `wfm-core` has zero Axum/HTTP-server dependencies, and `web/` is pure static HTML/CSS/JS directly compatible with Tauri's `frontendDist`.
-  - Wrapping `wfm-core` + `web/` into a standalone desktop binary eliminates running a local server manually, stores `data/market.db` cleanly in the OS app-data directory, and enables native desktop UX (system tray minimize, native file save dialogs for CSV exports, and OS notifications when an explicit scan finds a high-profit trade).
+  - Relying solely on `warframe.market` order books cannot warn a trader *why* a price is suddenly falling or whether a dip is a recurring annual event trough vs. a permanent nerf.
+  - Lightweight ingestion of public, non-WFM sources builds a local catalyst calendar in SQLite alongside `data/market.db`:
+    - **Worldstate & Operations:** `content.warframe.com/dynamic/worldState.php` (or community worldstate JSON feeds) for active Operations (*Plague Star*, *Belly of the Beast*), Varzia's *Prime Resurgence* rotations, and *Baro Ki'Teer* / *TennoCon* relay schedules.
+    - **Major Patches & Announcements:** official Warframe Forums / Steam App `230410` RSS feeds for mainline updates, balance reworks, Incarnon rotations, and Riven disposition shifts.
+    - **Manual Catalyst Entries:** a simple local `data/catalysts.toml` (or SQLite `market_catalysts` table) for Devstream announcements and dates not yet in live feeds.
 - **Rough Scope & Affected Crates:**
-  - `src-tauri/` (new workspace member): `Cargo.toml`, `tauri.conf.json` (`"frontendDist": "../web"`), `src/main.rs` registering `#[tauri::command]` handlers mirroring `wfm-web`'s REST contract (`get_health`, `refresh_catalog`, `run_scan`, `get_spread_trades`, `get_arbitrage_trades`, `get_orders`, `get_stats`, `manage_watchlist`).
-  - `web/app.js`: thin transport adapter (`window.__TAURI__ ? invoke(...) : fetch(...)`) so the exact same `web/` directory runs unmodified in both `wfm-web` and `src-tauri`.
-  - `Cargo.toml`: uncomment `"src-tauri"` in `[workspace.members]` (or gate behind desktop build instructions).
+  - `wfm-core`: add `MarketCatalyst` model (`id`, `title`, `kind` [`operation` | `resurgence` | `baro` | `patch` | `devstream`], `start_at`, `end_at`, `source_url`, `affected_tags`, `affected_slugs`, `notes`), SQLite `market_catalysts` table, and an opt-in multi-hour TTL feed fetcher.
+  - `wfm-web`: `GET/POST/DELETE /api/catalysts` and `POST /api/catalysts/refresh`.
+  - `web/`: collapsible catalyst calendar strip or panel under **Watchlist & Scanner** (no modal clutter).
 - **API & Rate-Limit Considerations:**
-  - Shares the exact `WfmClient` rate-limiter (`WFM_RPS=1.5` default), descriptive `User-Agent`, single-flight scan lock, and `429` fast-abort.
-  - Desktop notifications fire **only** as a summary of an explicit user-triggered scan — never from a hidden background timer.
+  - Uses external public feeds with multi-hour SQLite TTL caching (`>= 6h` default); consumes **zero** `warframe.market` rate-limit budget.
 - **Acceptance Criteria:**
-  - [ ] `web/` runs identically under both `cargo run -p wfm-web` (browser) and `src-tauri` (Tauri webview) without a JS build step.
-  - [ ] Every async `#[tauri::command]` scopes `MarketStore` lock acquisition strictly to synchronous blocks before any `.await`.
-  - [ ] Workspace builds cleanly via `.cargo/config.toml` without creating a local `target/` directory.
+  - [ ] External feed refresh is opt-in / cached and never blocks trade ranking when offline.
+  - [ ] Manual `market_catalysts` entries persist cleanly alongside fetched entries without being overwritten.
 
 ---
 
-### 3.2 Portable Database Backup, Integrity Check & Release Packaging
+### 3.2 Catalyst Supply-Shock Badges & Inspector Timeline Annotations
 
 - **Rationale:**
-  - As `data/market.db` accumulates historical `stats`, `catalog`, `set_parts`, and realized `trade_log` entries, users upgrading versions or moving between machines need safe one-click backups (`VACUUM INTO`) and reproducible release builds.
+  - Connecting active or upcoming catalysts directly to affected items turns raw news into immediate trade context (e.g., *Plague Star* → Exodia arcanes & Plague Zaw parts; *Prime Resurgence* → unvaulted Prime sets/parts; *TennoCon Baro* → Primed mods & ducat fodder).
 - **Rough Scope & Affected Crates:**
-  - `wfm-core` (`crates/core/src/store.rs`): `backup_to_path(&self, dest: &Path)` using SQLite online backup / `VACUUM INTO`, plus `PRAGMA quick_check` health summary.
-  - `wfm-web` / `src-tauri`: optional backup endpoint / native save dialog.
-  - `.github/workflows/` (optional): `cargo test` + cross-platform artifact packaging with SHA-256 checksums.
+  - `wfm-core` (`crates/core/src/trades.rs`, `crates/core/src/models.rs`): tag each `SpreadOpportunity` and `SetArbitrageOpportunity` with matching active/upcoming catalyst hints (e.g., `supply_shock`, `accumulation_window`).
+  - `web/` (`web/app.js`, `web/styles.css`): render subtle `DESIGN.md`-compliant semantic badges on affected rows and draw labeled vertical event/patch markers on the Inspector's SVG price-history chart.
 - **API & Rate-Limit Considerations:**
-  - 100% local SQLite operation; zero warframe.market API usage.
+  - **Zero extra API calls** — computed strictly locally by joining cached `market_catalysts` with `catalog.tags` and `url_name`.
 - **Acceptance Criteria:**
-  - [ ] `VACUUM INTO` produces a consistent, self-contained SQLite snapshot without blocking concurrent read queries under WAL mode.
-  - [ ] Backup files pass `PRAGMA integrity_check` and retain full compatibility with `wfm_trends.py`.
+  - [ ] Active/upcoming events display cleanly on matching items without obscuring platinum spread or ROI numerals.
+  - [ ] Inspector SVG chart annotates historical event/patch dates within the active chart window cleanly on both desktop and mobile viewports.
+
+---
+
+### 3.3 Multi-Year Local Price Rollup (Beyond WFM's 90-Day Ceiling)
+
+- **Rationale:**
+  - `GET /v1/items/{url_name}/statistics` caps out at 90 days of history, which is too short to compare annual events like *Plague Star* or *TennoCon* year-over-year.
+  - Because `stats` in `data/market.db` already upserts daily buckets by `(url_name, source, window, datetime, order_type, mod_rank)`, retaining accumulated snapshots across the year (plus an optional one-time import from community historical archives) unlocks true seasonal comparison.
+- **Rough Scope & Affected Crates:**
+  - `wfm-core` (`crates/core/src/store.rs`, `crates/core/src/trends.rs`): preserve older `stats` rows without pruning, add `365days` and `all` query window options (merging retained `90days` daily rows into a continuous time series), and add a CLI/library importer for CSV/JSON historical backfills.
+  - `wfm-web` & `web/`: expose `365 Days` and `All Time` options in the Inspector window selector alongside `48 Hours` and `90 Days`.
+- **API & Rate-Limit Considerations:**
+  - **Zero extra API calls** — operates entirely on locally accumulated SQLite history and optional offline archive imports.
+- **Acceptance Criteria:**
+  - [ ] Daily snapshots older than 90 days remain queryable via `365days` / `all` windows without duplicating rows.
+  - [ ] Offline historical import handles duplicate timestamps idempotently and retains compatibility with `wfm_trends.py`.
