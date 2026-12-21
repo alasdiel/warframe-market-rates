@@ -18,7 +18,7 @@ API_BASE_V1 = "https://api.warframe.market/v1"
 DEFAULT_DATA_DIR = Path("data")
 DEFAULT_DB_PATH = DEFAULT_DATA_DIR / "market.db"
 DEFAULT_ITEMS_CACHE = DEFAULT_DATA_DIR / "items.json"
-DEFAULT_USER_AGENT = "warframe-market-trends/0.1 (+https://github.com/local/warframe-market-trends)"
+DEFAULT_USER_AGENT = "warframe-market-rates/0.1 (+https://github.com/alasdiel/warframe-market-rates)"
 DEFAULT_RPS = 1.5
 
 

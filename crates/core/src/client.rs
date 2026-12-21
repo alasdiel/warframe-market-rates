@@ -7,7 +7,7 @@ use crate::{Error, Result};
 pub const API_BASE_V1: &str = "https://api.warframe.market/v1";
 pub const DEFAULT_RPS: f64 = 1.5;
 pub const DEFAULT_USER_AGENT: &str =
-    "warframe-market-trends/0.1 (+https://github.com/local/warframe-market-trends)";
+    "warframe-market-rates/0.1 (+https://github.com/alasdiel/warframe-market-rates)";
 
 /// Polite, rate-limited HTTP client for warframe.market's public API.
 ///

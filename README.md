@@ -43,7 +43,7 @@ Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 | `WFM_DB_PATH` | `data/market.db` | SQLite database path |
 | `WFM_WEB_DIR` | `web` | Static frontend directory |
 | `WFM_RPS` | `1.5` | Max API requests per second |
-| `WFM_USER_AGENT` | `warframe-market-trends/0.1 (...)` | Descriptive `User-Agent` header |
+| `WFM_USER_AGENT` | `warframe-market-rates/0.1 (+https://github.com/alasdiel/warframe-market-rates)` | Descriptive `User-Agent` header |
 
 ### REST Endpoints
 
