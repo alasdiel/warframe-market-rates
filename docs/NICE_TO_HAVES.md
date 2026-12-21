@@ -15,7 +15,7 @@ All items preserve the project's core invariants:
 |---|---|---|
 | **P1** | High-Value Near-Term | Deeper execution math, saved scan workflows, realized trade logging, exportable snapshots, and copy-ready whisper formatting |
 | **P2** | Workflow & Analytics Enhancements | Relic/Ducat/Endo valuation math, Vault/Baro divergence signals, and opt-in passive WebSocket order updates |
-| **P3** | Annual Macro-Trends & External Catalysts *(Low Priority)* | Off-WFM worldstate/event/patch ingestion (e.g., *Plague Star*, *TennoCon*, *Prime Resurgence*, mainline patches), supply-shock badges, and >90-day year-over-year price history |
+| **P3** | Annual Macro-Trends & Recurrence Risk *(Low Priority)* | Off-WFM "time-since-last" overdue/return-likelihood clocks (*Plague Star*, Baro visits, *Prime Resurgence*, ~90d patch cycles), hold-risk badges, and >90-day price history |
 
 ---
 
@@ -146,42 +146,47 @@ All items preserve the project's core invariants:
 
 ---
 
-## P3 — Annual Macro-Trends, Recurring Events & Major-Patch Catalysts *(Low Priority)*
+## P3 — Annual Macro-Trends & Recurrence Risk *(Low Priority)*
 
-Warframe's biggest year-long price swings are driven by **external game events and patches** that live outside `warframe.market` itself (e.g., *Plague Star* tanking Exodia arcane prices during the event and rebounding afterward, *Prime Resurgence* unvaulting specific Prime sets, *TennoCon* Baro relay spikes, and mainline balance patches shifting meta demand). These items are intentionally low priority relative to **P1** and **P2**, and consume zero `warframe.market` API budget.
+Warframe's biggest year-long price swings come from recurring **external events, rotations, and patch cycles** that live outside `warframe.market`. The longer it has been since a catalyst last ran (e.g., *Operation: Plague Star*, a *Primed* mod's last Baro visit, or a vaulted Prime set's last *Prime Resurgence* rotation), the higher the odds it returns soon — making long-term holds riskier right before supply floods back in, while items fresh off an event trough carry the lowest near-term return risk. These items remain intentionally low priority relative to **P1** and **P2**, and consume zero `warframe.market` API budget.
 
-### 3.1 Off-WFM Event, Worldstate & Major-Patch Feed Ingestion
+### 3.1 Recurring Event & Rotation "Time-Since-Last" Overdue Risk Engine
 
 - **Rationale:**
-  - Relying solely on `warframe.market` order books cannot warn a trader *why* a price is suddenly falling or whether a dip is a recurring annual event trough vs. a permanent nerf.
-  - Lightweight ingestion of public, non-WFM sources builds a local catalyst calendar in SQLite alongside `data/market.db`:
-    - **Worldstate & Operations:** `content.warframe.com/dynamic/worldState.php` (or community worldstate JSON feeds) for active Operations (*Plague Star*, *Belly of the Beast*), Varzia's *Prime Resurgence* rotations, and *Baro Ki'Teer* / *TennoCon* relay schedules.
-    - **Major Patches & Announcements:** official Warframe Forums / Steam App `230410` RSS feeds for mainline updates, balance reworks, Incarnon rotations, and Riven disposition shifts.
-    - **Manual Catalyst Entries:** a simple local `data/catalysts.toml` (or SQLite `market_catalysts` table) for Devstream announcements and dates not yet in live feeds.
+  - Live `warframe.market` order books show current prices, not how overdue an item is for a re-release or event crash.
+  - Tracking historical start/end dates in a local `catalyst_occurrences` table (seeded from a curated baseline `data/catalysts.toml` and optionally synced via off-WFM worldstate/patch feeds) lets the app calculate real return-likelihood clocks for:
+    - **Operations & Annual Events:** *Plague Star*, Arcane event shops (e.g., *Belly of the Beast*), *TennoCon* Baro Relay, *Nights of Naberus*, *Star Days*.
+    - **Per-Item Rotation Clocks:** days since a *Primed Mod* / *Prisma* item last appeared at Baro Ki'Teer, or days since a vaulted Prime set last rotated into Varzia's *Prime Resurgence*.
+    - **~90-Day Cadence:** Prime Access / Vaulting cycles, mainline updates, and Riven disposition shifts.
+  - For each catalyst/rotation, compute `days_since_last`, historical `[min_interval, median_interval, max_interval]` in days, and `cycle_maturity = days_since_last / median_interval_days`, classifying affected items into:
+    - **Post-Event Trough / Safe Accumulation (`< 0.30x` typical interval):** supply shock just ended; lowest near-term return probability.
+    - **Mid-Cycle (`0.30x – 0.80x` typical interval):** normal flip/hold window.
+    - **Approaching / Overdue Hazard (`>= 0.80x` to `> 1.0x+` typical interval):** rising probability the event/rotation returns soon — warns against holding large inventory into an announcement.
 - **Rough Scope & Affected Crates:**
-  - `wfm-core`: add `MarketCatalyst` model (`id`, `title`, `kind` [`operation` | `resurgence` | `baro` | `patch` | `devstream`], `start_at`, `end_at`, `source_url`, `affected_tags`, `affected_slugs`, `notes`), SQLite `market_catalysts` table, and an opt-in multi-hour TTL feed fetcher.
-  - `wfm-web`: `GET/POST/DELETE /api/catalysts` and `POST /api/catalysts/refresh`.
-  - `web/`: collapsible catalyst calendar strip or panel under **Watchlist & Scanner** (no modal clutter).
+  - `wfm-core`: add `CatalystOccurrence` and `RecurrenceStatus` models, SQLite `catalyst_occurrences` table (seeded from `data/catalysts.toml` + opt-in multi-hour TTL sync from `content.warframe.com/dynamic/worldState.php` / community worldstate JSON / Steam App `230410` RSS), and pure recurrence-risk math (`compute_recurrence_status`).
+  - `wfm-web`: `GET/POST/DELETE /api/catalysts`, `POST /api/catalysts/refresh`, and `GET /api/catalysts/overdue`.
+  - `web/`: collapsible **Overdue Catalysts** strip/panel under **Watchlist & Scanner** (no modal clutter).
 - **API & Rate-Limit Considerations:**
-  - Uses external public feeds with multi-hour SQLite TTL caching (`>= 6h` default); consumes **zero** `warframe.market` rate-limit budget.
+  - Runs completely offline from seeded `data/catalysts.toml` by default; optional external feed refreshes use multi-hour SQLite TTL caching (`>= 6h`) and consume **zero** `warframe.market` rate-limit budget.
 - **Acceptance Criteria:**
-  - [ ] External feed refresh is opt-in / cached and never blocks trade ranking when offline.
-  - [ ] Manual `market_catalysts` entries persist cleanly alongside fetched entries without being overwritten.
+  - [ ] Deterministic unit tests verify `days_since_last`, `[min_interval, median_interval, max_interval]`, and `cycle_maturity` across both fixed-calendar annual events (e.g., *TennoCon*) and variable-interval events (e.g., *Plague Star*).
+  - [ ] Works offline from `data/catalysts.toml` without blocking trade ranking when external feeds are unreachable.
+  - [ ] Manual `catalyst_occurrences` entries persist alongside synced entries without being overwritten.
 
 ---
 
-### 3.2 Catalyst Supply-Shock Badges & Inspector Timeline Annotations
+### 3.2 Overdue Supply-Shock Badges & Inspector Recurrence Readout
 
 - **Rationale:**
-  - Connecting active or upcoming catalysts directly to affected items turns raw news into immediate trade context (e.g., *Plague Star* → Exodia arcanes & Plague Zaw parts; *Prime Resurgence* → unvaulted Prime sets/parts; *TennoCon Baro* → Primed mods & ducat fodder).
+  - Surfacing "time-since-last" clocks directly on trade rows turns raw historical event dates into instant hold-risk context (e.g., warning before stocking up on Exodia arcanes when *Plague Star* is overdue, or highlighting a safe post-event trough right after a rotation ends).
 - **Rough Scope & Affected Crates:**
-  - `wfm-core` (`crates/core/src/trades.rs`, `crates/core/src/models.rs`): tag each `SpreadOpportunity` and `SetArbitrageOpportunity` with matching active/upcoming catalyst hints (e.g., `supply_shock`, `accumulation_window`).
-  - `web/` (`web/app.js`, `web/styles.css`): render subtle `DESIGN.md`-compliant semantic badges on affected rows and draw labeled vertical event/patch markers on the Inspector's SVG price-history chart.
+  - `wfm-core` (`crates/core/src/trades.rs`, `crates/core/src/models.rs`): join matching `RecurrenceStatus` hints onto `SpreadOpportunity` and `SetArbitrageOpportunity` by `tags` / `url_name`.
+  - `web/` (`web/app.js`, `web/styles.css`): render compact `DESIGN.md`-compliant badges on affected rows (e.g., `Plague Star · 410d ago (Overdue)` in `warning-amber`, or `Resurgence · 22d ago`), add a recurrence readout to the **Inspector** header, and draw vertical event/patch date markers on the Inspector's SVG price-history chart.
 - **API & Rate-Limit Considerations:**
-  - **Zero extra API calls** — computed strictly locally by joining cached `market_catalysts` with `catalog.tags` and `url_name`.
+  - **Zero extra API calls** — computed strictly locally by joining cached `catalyst_occurrences` with `catalog.tags` and `url_name`.
 - **Acceptance Criteria:**
-  - [ ] Active/upcoming events display cleanly on matching items without obscuring platinum spread or ROI numerals.
-  - [ ] Inspector SVG chart annotates historical event/patch dates within the active chart window cleanly on both desktop and mobile viewports.
+  - [ ] Recurrence badges remain concise and do not obscure platinum spread or ROI numerals on desktop or mobile viewports.
+  - [ ] Inspector SVG chart annotates historical event/patch dates within the active chart window cleanly.
 
 ---
 
