@@ -13,6 +13,16 @@ A lightweight, zero-dependency Python CLI for collecting and inspecting price tr
   - Local item list caching in `data/items.json`
   - Incremental storage in SQLite (`data/market.db`) using `INSERT OR REPLACE`
 
+### API Rules & Terms of Use
+
+Per [warframe.market's developer docs](https://docs.warframe.market/), third-party read-only/analytics tools are allowed as long as they follow these guidelines:
+
+- **Identify your client:** Always send a descriptive `User-Agent` (app name, version, and contact/repo URL). Do not spoof a web browser. Update `--user-agent` with your real contact or GitHub URL before running regularly or sharing the repo.
+- **Do not clone the site:** Tools should add value (analytics, trend tracking, alerts, overlays) rather than acting as a drop-in mirror of warframe.market.
+- **Respect rate limits & cache:** Stay under **~3 req/s** globally (stricter, ~10–20 req/min, on heavier search endpoints). Cache static lists like items locally, avoid tight polling loops, and prefer WebSockets (`wss://ws.warframe.market/socket`) over polling for real-time updates.
+- **No trade-bot abuse / account sharing:** Automated trading is closely monitored; any authenticated actions must match the real owner's in-game Warframe account.
+- **Discretionary access control:** Warframe.market may throttle or block any client, token, or IP that causes excessive load or looks abusive. Third-party tools are not officially supported by site staff.
+
 ## Usage
 
 Requires Python 3.9+. No external packages needed.
