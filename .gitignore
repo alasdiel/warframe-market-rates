@@ -1,3 +1,6 @@
+# Rust
+/target/
+
 # Data & caches
 data/
 *.db

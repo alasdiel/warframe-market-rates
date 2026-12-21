@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Warframe Market Trends</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>Warframe Market Trends</h1>
+    </div>
+    <div class="actions">
+      <button id="refresh-catalog-btn" type="button" class="btn secondary">Refresh Catalog</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="panel">
+        <label class="label" for="search-input">Find item</label>
+        <div class="row">
+          <input id="search-input" type="search" placeholder="nikana prime, blind rage..." autocomplete="off" />
+        </div>
+        <ul id="search-results" class="list"></ul>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <span class="label">Tracked Items</span>
+        </div>
+        <ul id="watchlist" class="list">
+          <li class="muted">No items fetched yet.</li>
+        </ul>
+      </section>
+    </aside>
+
+    <section class="content">
+      <div class="toolbar">
+        <div>
+          <h2 id="item-title">Select an item</h2>
+          <p id="item-subtitle" class="muted">Search or pick a tracked item to inspect price history.</p>
+        </div>
+        <div class="controls">
+          <select id="window-select" aria-label="Time window">
+            <option value="90days">90 Days</option>
+            <option value="48hours">48 Hours</option>
+          </select>
+          <select id="rank-select" aria-label="Mod rank" hidden></select>
+          <button id="refresh-item-btn" type="button" class="btn" disabled>Fetch Latest</button>
+        </div>
+      </div>
+
+      <div class="cards">
+        <div class="card"><span class="label">Median</span><strong id="stat-median">—</strong></div>
+        <div class="card"><span class="label">Average</span><strong id="stat-avg">—</strong></div>
+        <div class="card"><span class="label">Range</span><strong id="stat-range">—</strong></div>
+        <div class="card"><span class="label">Total Vol</span><strong id="stat-vol">—</strong></div>
+        <div class="card"><span class="label">Period Δ</span><strong id="stat-change">—</strong></div>
+      </div>
+
+      <div class="chart-panel">
+        <canvas id="trend-chart" width="960" height="360"></canvas>
+        <p id="status-line" class="status"></p>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,81 +1,71 @@
 # warframe-market-trends
 
-A lightweight, zero-dependency Python CLI for collecting and inspecting price trends from the [warframe.market](https://warframe.market/) public API.
+A Rust workspace for collecting and visualizing price trends from the [warframe.market](https://warframe.market/) public API, structured so the core logic can power both a web dashboard today and a **Tauri** desktop app later.
 
-## API Notes
+## Workspace Layout
 
-- Official docs: [docs.warframe.market](https://docs.warframe.market/)
-- Historical statistics (`48hours` / `90days`) are pulled from the legacy v1 endpoint:
-  `https://api.warframe.market/v1/items/{url_name}/statistics`
-- Polite defaults are built in:
-  - Rate limited to `1.5` requests/sec by default (well under the 3 req/s limit)
-  - Descriptive `User-Agent` header (override with `--user-agent`)
-  - Local item list caching in `data/items.json`
-  - Incremental storage in SQLite (`data/market.db`) using `INSERT OR REPLACE`
+```text
+Cargo.toml
+crates/
+  core/          # Shared library (wfm-core): API client, rate limiter, SQLite store, trend math
+  web/           # Axum HTTP server (wfm-web) serving /api/* and the static dashboard
+web/             # Plain HTML/CSS/JS dashboard (reusable directly as Tauri's frontendDist)
+wfm_trends.py    # Optional zero-dependency Python CLI sharing the same data/market.db schema
+```
 
-### API Rules & Terms of Use
+## API Rules & Terms of Use
 
 Per [warframe.market's developer docs](https://docs.warframe.market/), third-party read-only/analytics tools are allowed as long as they follow these guidelines:
 
-- **Identify your client:** Always send a descriptive `User-Agent` (app name, version, and contact/repo URL). Do not spoof a web browser. Update `--user-agent` with your real contact or GitHub URL before running regularly or sharing the repo.
+- **Identify your client:** Always send a descriptive `User-Agent` (app name, version, and contact/repo URL). Do not spoof a web browser. Set `WFM_USER_AGENT` with your real contact or GitHub URL before running regularly or sharing.
 - **Do not clone the site:** Tools should add value (analytics, trend tracking, alerts, overlays) rather than acting as a drop-in mirror of warframe.market.
 - **Respect rate limits & cache:** Stay under **~3 req/s** globally (stricter, ~10–20 req/min, on heavier search endpoints). Cache static lists like items locally, avoid tight polling loops, and prefer WebSockets (`wss://ws.warframe.market/socket`) over polling for real-time updates.
 - **No trade-bot abuse / account sharing:** Automated trading is closely monitored; any authenticated actions must match the real owner's in-game Warframe account.
 - **Discretionary access control:** Warframe.market may throttle or block any client, token, or IP that causes excessive load or looks abusive. Third-party tools are not officially supported by site staff.
 
-## Usage
-
-Requires Python 3.9+. No external packages needed.
-
-### 1. Cache the item catalog
+## Running the Web Dashboard
 
 ```bash
-python3 wfm_trends.py items
+cargo run -p wfm-web
 ```
 
-Search the cached catalog:
+Then open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
-```bash
-python3 wfm_trends.py search "nikana prime"
-```
+1. Click **Refresh Catalog** once to cache the warframe.market item list in SQLite.
+2. Search for an item (e.g., `nikana prime`, `blind rage`) and click it — stats are fetched once (at a polite `1.5` req/s default) and saved to `data/market.db`.
+3. Switch between `90 Days` and `48 Hours`, or pick a mod rank when multiple ranks exist.
 
-### 2. Fetch statistics for one or more items
+### Environment Variables
 
-```bash
-python3 wfm_trends.py fetch nikana_prime_set blind_rage
-```
+| Variable | Default | Purpose |
+|---|---|---|
+| `WFM_BIND` | `127.0.0.1:8080` | Bind address for the web server |
+| `WFM_DB_PATH` | `data/market.db` | SQLite database path |
+| `WFM_WEB_DIR` | `web` | Static frontend directory |
+| `WFM_RPS` | `1.5` | Max API requests per second |
+| `WFM_USER_AGENT` | `warframe-market-trends/0.1 (...)` | Descriptive `User-Agent` header |
 
-Or fetch a batch from a watchlist file (one `url_name` per line; see `items.example.txt`):
+### REST Endpoints
+
+- `GET /api/health`
+- `GET /api/items?q=<query>&limit=25`
+- `POST /api/items/refresh`
+- `GET /api/watchlist`
+- `POST /api/fetch/{url_name}`
+- `GET /api/stats/{url_name}?source=closed&window=90days&order_type=closed&mod_rank=-1&refresh=false`
+
+## Expanding to Tauri Later
+
+Because `wfm-core` has no web framework dependency and `web/` is pure static assets:
+
+1. Add a `src-tauri/` crate to `Cargo.toml`'s `[workspace.members]` depending on `wfm-core`.
+2. Point `tauri.conf.json`'s `frontendDist` to `../web`.
+3. Wrap `WfmClient`, `MarketStore`, and `summarize` as `#[tauri::command]` handlers instead of Axum routes.
+
+## Legacy Python CLI
+
+`wfm_trends.py` remains available for quick scripted batch fetching against the exact same `data/market.db` file:
 
 ```bash
 python3 wfm_trends.py batch items.example.txt
 ```
-
-### 3. View trend summary
-
-```bash
-python3 wfm_trends.py summary nikana_prime_set
-python3 wfm_trends.py summary blind_rage --mod-rank 10
-python3 wfm_trends.py summary nikana_prime_set --window 48hours
-```
-
-### 4. Export to CSV
-
-```bash
-python3 wfm_trends.py export nikana_prime_set --output data/nikana_prime_set.csv
-```
-
-## Storage Schema
-
-Data is stored locally in `data/market.db`:
-
-- `stats`: `(url_name, source, window, datetime, order_type, mod_rank, volume, min_price, max_price, avg_price, wa_price, median, moving_avg)`
-  - `source`: `closed` or `live`
-  - `window`: `48hours` or `90days`
-  - `mod_rank`: integer rank for mods/arcanes, or `-1` when not applicable
-  - `order_type`: `closed`, `buy`, or `sell`
-
-## Tips for Trend Analysis
-
-- Schedule `python3 wfm_trends.py batch my_items.txt` once a day (e.g., via `cron` or a systemd timer) to build history beyond the API's built-in 90-day window.
-- Keep mod ranks separated (`--mod-rank`) so rank 0 and max-rank sales don't skew averages.
