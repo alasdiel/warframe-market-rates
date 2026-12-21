@@ -1,0 +1,6 @@
+# Example watchlist for `python3 wfm_trends.py batch items.example.txt`
+# Use warframe.market url_name values (one per line).
+nikana_prime_set
+glaive_prime_set
+blind_rage
+arcane_energize
