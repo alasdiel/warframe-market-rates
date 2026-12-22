@@ -22,7 +22,7 @@ use wfm_core::{
     AnalyticsQuery, ArbitrageQuery, ArbitrageSort, ArbitrageTradesResponse, CATALYST_FEED_TTL_SECS,
     CatalogItem, CatalystOccurrence, CatalystRefreshReport, CatalystsResponse, CooldownConfig,
     CooldownError, CreateCatalystRequest, CreateTradeLogRequest, DEFAULT_WS_URL,
-    DucatAnalyticsResponse, EndoAnalyticsResponse, ExternalFeedUrls, FarmResponse,
+    DucatAnalyticsResponse, DropRefreshReport, EndoAnalyticsResponse, ExternalFeedUrls, FarmResponse,
     HistoricalImportReport, LiveStreamManager, MarketStore, ModRarity, OnlineScope, OrdersResponse,
     OwnedItemEntry, PortfolioTradesResponse, RankUpgradeQuery, RankUpgradesResponse,
     RecurrenceStatus, RelicAnalyticsResponse, RelicEvResponse, RequestCooldown, ScanPreset,
@@ -32,7 +32,7 @@ use wfm_core::{
     arbitrage_to_csv, compute_arbitrage_opportunities, compute_ayatan_endo,
     compute_ducat_efficiency, compute_farm_opportunities, compute_rank_upgrade_opportunities,
     compute_relic_ev, compute_relic_refinement_spreads, compute_spread_opportunities,
-    filter_orders, refresh_catalyst_feeds, run_scan, spreads_to_csv, summarize,
+    filter_orders, refresh_catalyst_feeds, refresh_drop_tables, run_scan, spreads_to_csv, summarize,
 };
 
 pub mod export;
@@ -503,6 +503,7 @@ pub fn build_api_router(state: AppState) -> Router {
         .route("/api/orders/{url_name}", get(get_orders))
         .route("/api/farm", get(get_farm))
         .route("/api/farm/relics", get(get_farm_relics))
+        .route("/api/farm/refresh-drops", post(post_refresh_drops))
         .route("/api/owned", get(list_owned))
         .route("/api/owned/{url_name}", put(set_owned))
         .with_state(state)
@@ -1369,6 +1370,14 @@ async fn get_farm_relics(
 ) -> Result<Json<RelicEvResponse>, AppError> {
     let resp = compute_relic_ev(&state.store, params.status)?;
     Ok(Json(resp))
+}
+
+async fn post_refresh_drops(
+    State(state): State<AppState>,
+) -> Result<Json<DropRefreshReport>, AppError> {
+    acquire_cooldown(&state, "drops_refresh", "drops_refresh", 60)?;
+    let report = refresh_drop_tables(&state.store).await?;
+    Ok(Json(report))
 }
 
 async fn list_owned(State(state): State<AppState>) -> Result<Json<Vec<OwnedItemEntry>>, AppError> {

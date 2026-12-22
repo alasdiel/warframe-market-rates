@@ -123,6 +123,7 @@
     tabCountFarm: document.getElementById("tab-count-farm"),
     viewFarm: document.getElementById("view-farm"),
     farmSubtabButtons: Array.from(document.querySelectorAll("[data-farm-mode]")),
+    farmSyncDropsBtn: document.getElementById("farm-sync-drops-btn"),
     farmScanAllBtn: document.getElementById("farm-scan-all-btn"),
     farmSeed90dBtn: document.getElementById("farm-seed-90d-btn"),
     farmCountLabel: document.getElementById("farm-count-label"),
@@ -5098,6 +5099,10 @@
         <th scope="col">Drops</th>
       </tr>
     `;
+    if (list.length === 0) {
+      els.farmTbody.innerHTML = `<tr><td colspan="6" class="empty-cell">No live relic drop table cached yet. Click <strong>Sync Drops</strong> to pull current unvaulted relics from DE's public drop tables.</td></tr>`;
+      return;
+    }
     els.farmTbody.innerHTML = list
       .map((r) => {
         const diffCls = r.diff_plat !== null ? (r.diff_plat >= 10 ? "val-profit" : r.diff_plat < 0 ? "val-loss" : "") : "val-muted";
@@ -5187,6 +5192,33 @@
     }
   }
 
+  if (els.farmSyncDropsBtn) {
+    els.farmSyncDropsBtn.addEventListener("click", async () => {
+      if (state.staticMode) return;
+      els.farmSyncDropsBtn.disabled = true;
+      els.farmSyncDropsBtn.textContent = "Syncing…";
+      setStatus("Fetching current unvaulted DE drop tables...");
+      try {
+        const report = await apiJson(apiUrl("./api/farm/refresh-drops"), { method: "POST" });
+        state.farm = [];
+        state.farmRelics = [];
+        await loadFarm();
+        setStatus(
+          `Synced ${report.mission_sources} relic missions and ${report.active_relics} unvaulted relics.`,
+          "success"
+        );
+      } catch (err) {
+        const retryNote =
+          err.retryAfterSeconds && Number.isFinite(err.retryAfterSeconds) && err.retryAfterSeconds > 0
+            ? ` Retry in ${Math.ceil(err.retryAfterSeconds)}s.`
+            : "";
+        setStatus(`Drop sync failed: ${err.message}${retryNote}`, "error");
+      } finally {
+        els.farmSyncDropsBtn.disabled = false;
+        els.farmSyncDropsBtn.textContent = "Sync Drops";
+      }
+    });
+  }
   if (els.farmScanAllBtn) {
     els.farmScanAllBtn.addEventListener("click", () =>
       scanAllFarmItems({

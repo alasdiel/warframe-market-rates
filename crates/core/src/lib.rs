@@ -18,8 +18,9 @@ pub use client::{API_BASE_V1, API_BASE_V2, DEFAULT_RPS, DEFAULT_USER_AGENT, WfmC
 pub use cooldown::{CooldownConfig, CooldownError, RequestCooldown, cooldown_message};
 pub use export_csv::{arbitrage_to_csv, spreads_to_csv};
 pub use farm::{
-    FarmDropItem, FarmOpportunity, FarmResponse, OwnedItemEntry, RelicDropValue, RelicEvEntry,
-    RelicEvResponse, compute_farm_opportunities, compute_relic_ev,
+    DROPS_CACHE_TTL_SECS, DROPS_MISSION_URL, DROPS_RELICS_URL, DropRefreshReport, FarmDropItem,
+    FarmOpportunity, FarmResponse, OwnedItemEntry, RelicDropValue, RelicEvEntry, RelicEvResponse,
+    compute_farm_opportunities, compute_relic_ev, refresh_drop_tables, slugify_item_name,
 };
 pub use models::{
     AnalyticsQuery, ArbitragePartBreakdown, ArbitrageQuery, ArbitrageSort, ArbitrageTradesResponse,
