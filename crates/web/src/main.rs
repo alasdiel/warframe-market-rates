@@ -20,6 +20,8 @@ const STARTER_PRIME_SETS: [&str; 5] = [
 struct CliArgs {
     export_static: Option<PathBuf>,
     skip_fetch: bool,
+    import_history: Option<PathBuf>,
+    url_name: Option<String>,
 }
 
 fn parse_cli_args() -> anyhow::Result<CliArgs> {
@@ -27,6 +29,8 @@ fn parse_cli_args() -> anyhow::Result<CliArgs> {
     let mut skip_fetch = std::env::var("WFM_SKIP_FETCH")
         .ok()
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let mut import_history = None;
+    let mut url_name = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -40,6 +44,18 @@ fn parse_cli_args() -> anyhow::Result<CliArgs> {
             "--skip-fetch" => {
                 skip_fetch = true;
             }
+            "--import-history" => {
+                let Some(path) = args.next() else {
+                    bail!("--import-history requires a file path argument");
+                };
+                import_history = Some(PathBuf::from(path));
+            }
+            "--url-name" => {
+                let Some(slug) = args.next() else {
+                    bail!("--url-name requires an item slug argument");
+                };
+                url_name = Some(slug);
+            }
             other => {
                 bail!("unknown argument: {other}");
             }
@@ -49,6 +65,8 @@ fn parse_cli_args() -> anyhow::Result<CliArgs> {
     Ok(CliArgs {
         export_static,
         skip_fetch,
+        import_history,
+        url_name,
     })
 }
 
@@ -83,6 +101,30 @@ async fn main() -> anyhow::Result<()> {
 
     let client = Arc::new(WfmClient::new(rps, &user_agent)?);
     let store = Arc::new(MarketStore::open(&db_path)?);
+
+    if let Some(history_path) = cli.import_history {
+        let raw = std::fs::read_to_string(&history_path)?;
+        let is_json = history_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            || raw.trim_start().starts_with('{')
+            || raw.trim_start().starts_with('[');
+        let report = if is_json {
+            store.import_historical_stats_json(&raw, cli.url_name.as_deref())?
+        } else {
+            store.import_historical_stats_csv(&raw, cli.url_name.as_deref())?
+        };
+        println!(
+            "Imported {} historical stats rows across {} item(s): {}",
+            report.rows_imported,
+            report.url_names.len(),
+            report.url_names.join(", ")
+        );
+        if cli.export_static.is_none() {
+            return Ok(());
+        }
+    }
 
     if let Some(out_dir) = cli.export_static {
         let mut last_report = None;

@@ -2,9 +2,12 @@
 /target/
 /.cargo/config.toml
 /dist/
+/src-tauri/gen/
 
 # Data & caches
-data/
+data/*
+!data/catalysts.toml
+/.agents/skills/impeccable/scripts/data/font-index*.json
 *.db
 *.db-journal
 *.db-wal

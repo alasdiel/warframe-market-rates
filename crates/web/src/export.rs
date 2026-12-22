@@ -6,10 +6,13 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use wfm_core::store::epoch_now;
 use wfm_core::{
-    ArbitrageQuery, ArbitrageSort, MarketOrder, MarketStore, OnlineScope, OrderSide, ScanReport,
-    SeriesQuery, SetArbitrageOpportunity, SpreadOpportunity, SpreadQuery, SpreadSort, StatPoint,
-    TrendSummary, UserStatus, compute_arbitrage_opportunities, compute_spread_opportunities,
-    filter_orders, summarize,
+    AnalyticsQuery, ArbitrageQuery, ArbitrageSort, AyatanEndoEntry, CatalystsResponse,
+    DucatEfficiencyEntry, MarketOrder, MarketStore, OnlineScope, OrderSide, RankUpgradeOpportunity,
+    RankUpgradeQuery, RelicRefinementSpread, ScanReport, SeriesQuery, SetArbitrageOpportunity,
+    SpreadOpportunity, SpreadQuery, SpreadSort, StatPoint, TrendSummary, UserStatus,
+    compute_arbitrage_opportunities, compute_ayatan_endo, compute_ducat_efficiency,
+    compute_rank_upgrade_opportunities, compute_relic_refinement_spreads,
+    compute_spread_opportunities, filter_orders, summarize,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,6 +31,14 @@ pub struct StaticSiteMeta {
 pub struct StaticScopeTrades {
     pub spreads: Vec<SpreadOpportunity>,
     pub arbitrage: Vec<SetArbitrageOpportunity>,
+    #[serde(default)]
+    pub rank_upgrades: Vec<RankUpgradeOpportunity>,
+    #[serde(default)]
+    pub ducats: Vec<DucatEfficiencyEntry>,
+    #[serde(default)]
+    pub endo: Vec<AyatanEndoEntry>,
+    #[serde(default)]
+    pub relics: Vec<RelicRefinementSpread>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,8 +62,16 @@ pub struct StaticItemBundle {
     pub orders: Vec<MarketOrder>,
     pub available_ranks_90d: Vec<i64>,
     pub available_ranks_48h: Vec<i64>,
+    #[serde(default)]
+    pub available_ranks_365d: Vec<i64>,
+    #[serde(default)]
+    pub available_ranks_all: Vec<i64>,
     pub stats_90days: BTreeMap<i64, StaticSeriesEntry>,
     pub stats_48hours: BTreeMap<i64, StaticSeriesEntry>,
+    #[serde(default)]
+    pub stats_365days: BTreeMap<i64, StaticSeriesEntry>,
+    #[serde(default)]
+    pub stats_all: BTreeMap<i64, StaticSeriesEntry>,
 }
 
 fn is_safe_slug(slug: &str) -> bool {
@@ -142,6 +161,7 @@ fn compute_scope_trades(store: &MarketStore, scope: OnlineScope) -> wfm_core::Re
         watchlist_only: false,
         sort: SpreadSort::Profit,
         limit: 500,
+        qty: 1,
     };
     let spreads = compute_spread_opportunities(store, &spread_query)?;
 
@@ -176,7 +196,35 @@ fn compute_scope_trades(store: &MarketStore, scope: OnlineScope) -> wfm_core::Re
         }
     }
 
-    Ok(StaticScopeTrades { spreads, arbitrage })
+    let rank_upgrades = compute_rank_upgrade_opportunities(
+        store,
+        &RankUpgradeQuery {
+            status: scope,
+            min_profit: i64::MIN / 2,
+            endo_plat_per_1k: 0.0,
+            rarity: None,
+            query: None,
+            watchlist_only: false,
+            limit: 500,
+        },
+    )?;
+
+    let analytics_query = AnalyticsQuery {
+        status: scope,
+        limit: 500,
+    };
+    let ducats = compute_ducat_efficiency(store, &analytics_query)?;
+    let endo = compute_ayatan_endo(store, &analytics_query)?;
+    let relics = compute_relic_refinement_spreads(store, &analytics_query)?;
+
+    Ok(StaticScopeTrades {
+        spreads,
+        arbitrage,
+        rank_upgrades,
+        ducats,
+        endo,
+        relics,
+    })
 }
 
 fn load_window_stats(
@@ -232,6 +280,12 @@ pub fn export_static_site(
     let catalog_count = catalog.len();
     write_json(&snapshot_dir.join("catalog.json"), &catalog)?;
 
+    let catalysts = CatalystsResponse {
+        occurrences: store.list_catalyst_occurrences()?,
+        statuses: store.load_catalyst_statuses(generated_at)?,
+    };
+    write_json(&snapshot_dir.join("catalysts.json"), &catalysts)?;
+
     let trades = StaticTradesBundle {
         generated_at,
         ingame: compute_scope_trades(store, OnlineScope::InGame)?,
@@ -267,6 +321,8 @@ pub fn export_static_site(
         let fetched_at = fetches.get(&slug).copied();
         let (available_ranks_90d, stats_90days) = load_window_stats(store, &slug, "90days")?;
         let (available_ranks_48h, stats_48hours) = load_window_stats(store, &slug, "48hours")?;
+        let (available_ranks_365d, stats_365days) = load_window_stats(store, &slug, "365days")?;
+        let (available_ranks_all, stats_all) = load_window_stats(store, &slug, "all")?;
 
         let bundle = StaticItemBundle {
             url_name: slug.clone(),
@@ -274,8 +330,12 @@ pub fn export_static_site(
             orders,
             available_ranks_90d,
             available_ranks_48h,
+            available_ranks_365d,
+            available_ranks_all,
             stats_90days,
             stats_48hours,
+            stats_365days,
+            stats_all,
         };
         write_json(&items_dir.join(format!("{slug}.json")), &bundle)?;
         exported_items += 1;

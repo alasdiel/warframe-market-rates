@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default desktop capabilities for Warframe Market Trends",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

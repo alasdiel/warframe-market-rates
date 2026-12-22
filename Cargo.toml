@@ -3,8 +3,7 @@ resolver = "2"
 members = [
     "crates/core",
     "crates/web",
-    # Future Tauri desktop app:
-    # "src-tauri",
+    "src-tauri",
 ]
 
 [workspace.package]
@@ -21,5 +20,5 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "signal"] }
-tower-http = { version = "0.6.11", features = ["fs"] }
+tower-http = { version = "0.6.11", features = ["fs", "cors"] }
 wfm-core = { path = "crates/core" }

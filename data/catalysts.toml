@@ -1,0 +1,232 @@
+# Curated baseline catalyst definitions and historical occurrences for Warframe market macro-cycles.
+# Used by wfm-core to seed `catalyst_occurrences` offline without consuming warframe.market API budget.
+
+[[catalysts]]
+catalyst_key = "plague_star"
+title = "Operation: Plague Star"
+category = "operation"
+target_slugs = ["exodia_contagion", "exodia_epidemic"]
+target_tags = ["arcane_enhancement", "exodia"]
+fallback_median_days = 450
+
+[[catalysts]]
+catalyst_key = "belly_of_the_beast"
+title = "Belly of the Beast"
+category = "operation"
+target_slugs = ["arcane_energize", "arcane_grace", "arcane_barrier"]
+target_tags = ["arcane_enhancement"]
+fallback_median_days = 240
+
+[[catalysts]]
+catalyst_key = "tennocon_baro"
+title = "TennoCon Baro Relay"
+category = "baro"
+target_slugs = []
+target_tags = ["primed", "baro"]
+fallback_median_days = 365
+
+[[catalysts]]
+catalyst_key = "nights_of_naberus"
+title = "Nights of Naberus"
+category = "seasonal"
+target_slugs = ["exodia_contagion", "exodia_epidemic"]
+target_tags = ["exodia"]
+fallback_median_days = 365
+
+[[catalysts]]
+catalyst_key = "star_days"
+title = "Star Days"
+category = "seasonal"
+target_slugs = []
+target_tags = ["seasonal"]
+fallback_median_days = 365
+
+[[catalysts]]
+catalyst_key = "prime_resurgence"
+title = "Prime Resurgence"
+category = "resurgence"
+target_slugs = []
+target_tags = ["prime", "set"]
+fallback_median_days = 28
+
+[[catalysts]]
+catalyst_key = "baro_kiteer"
+title = "Baro Ki'Teer Visit"
+category = "baro"
+target_slugs = []
+target_tags = ["primed", "prisma"]
+fallback_median_days = 14
+
+[[catalysts]]
+catalyst_key = "prime_access_cycle"
+title = "Prime Access / Vaulting Cycle"
+category = "resurgence"
+target_slugs = []
+target_tags = ["prime"]
+fallback_median_days = 90
+
+[[catalysts]]
+catalyst_key = "mainline_update"
+title = "Mainline Update / Disposition Shift"
+category = "patch_cycle"
+target_slugs = []
+target_tags = ["riven", "mod"]
+fallback_median_days = 90
+
+# Historical occurrences
+
+[[occurrences]]
+catalyst_key = "plague_star"
+started_at = "2017-11-15"
+ended_at = "2017-11-27"
+notes = "Initial Plains of Eidolon run"
+
+[[occurrences]]
+catalyst_key = "plague_star"
+started_at = "2018-09-19"
+ended_at = "2018-09-30"
+notes = "2018 rerun"
+
+[[occurrences]]
+catalyst_key = "plague_star"
+started_at = "2020-01-21"
+ended_at = "2020-01-31"
+notes = "2020 rerun"
+
+[[occurrences]]
+catalyst_key = "plague_star"
+started_at = "2021-09-08"
+ended_at = "2021-09-30"
+notes = "Ghoul Saw addition"
+
+[[occurrences]]
+catalyst_key = "plague_star"
+started_at = "2023-11-07"
+ended_at = "2023-11-21"
+notes = "2023 rework"
+
+[[occurrences]]
+catalyst_key = "plague_star"
+started_at = "2025-09-10"
+ended_at = "2025-09-24"
+notes = "2025 rerun"
+
+[[occurrences]]
+catalyst_key = "plague_star"
+started_at = "2026-09-09"
+ended_at = "2026-09-23"
+notes = "2026 rerun"
+
+[[occurrences]]
+catalyst_key = "belly_of_the_beast"
+started_at = "2024-06-18"
+ended_at = "2024-07-18"
+notes = "Jade Shadows clan operation"
+
+[[occurrences]]
+catalyst_key = "belly_of_the_beast"
+started_at = "2025-02-06"
+ended_at = "2025-03-03"
+notes = "2025 rerun"
+
+[[occurrences]]
+catalyst_key = "tennocon_baro"
+started_at = "2024-07-20"
+ended_at = "2024-07-27"
+notes = "TennoCon 2024 Digital Ticket Relay"
+
+[[occurrences]]
+catalyst_key = "tennocon_baro"
+started_at = "2025-07-19"
+ended_at = "2025-07-26"
+notes = "TennoCon 2025 Digital Ticket Relay"
+
+[[occurrences]]
+catalyst_key = "tennocon_baro"
+started_at = "2026-07-18"
+ended_at = "2026-07-25"
+notes = "TennoCon 2026 Digital Ticket Relay"
+
+[[occurrences]]
+catalyst_key = "nights_of_naberus"
+started_at = "2024-10-02"
+ended_at = "2024-11-01"
+notes = "Annual Necralisk Halloween event"
+
+[[occurrences]]
+catalyst_key = "nights_of_naberus"
+started_at = "2025-10-01"
+ended_at = "2025-11-03"
+notes = "Annual Necralisk Halloween event"
+
+[[occurrences]]
+catalyst_key = "nights_of_naberus"
+started_at = "2026-10-01"
+ended_at = "2026-11-02"
+notes = "Annual Necralisk Halloween event"
+
+[[occurrences]]
+catalyst_key = "star_days"
+started_at = "2025-02-05"
+ended_at = "2025-02-26"
+notes = "Annual Fortuna Valentine event"
+
+[[occurrences]]
+catalyst_key = "star_days"
+started_at = "2026-02-04"
+ended_at = "2026-02-25"
+notes = "Annual Fortuna Valentine event"
+
+[[occurrences]]
+catalyst_key = "prime_resurgence"
+started_at = "2026-09-10"
+ended_at = "2026-10-08"
+notes = "Monthly Varzia rotation"
+
+[[occurrences]]
+catalyst_key = "prime_resurgence"
+started_at = "2026-10-08"
+ended_at = "2026-11-05"
+notes = "Monthly Varzia rotation"
+
+[[occurrences]]
+catalyst_key = "prime_resurgence"
+started_at = "2026-11-05"
+ended_at = "2026-12-03"
+notes = "Monthly Varzia rotation"
+
+[[occurrences]]
+catalyst_key = "baro_kiteer"
+started_at = "2026-11-20"
+ended_at = "2026-11-22"
+notes = "Bi-weekly Void Trader visit"
+
+[[occurrences]]
+catalyst_key = "baro_kiteer"
+started_at = "2026-12-04"
+ended_at = "2026-12-06"
+notes = "Bi-weekly Void Trader visit"
+
+[[occurrences]]
+catalyst_key = "prime_access_cycle"
+started_at = "2026-05-14"
+ended_at = "2026-08-12"
+notes = "Quarterly Prime Access rotation"
+
+[[occurrences]]
+catalyst_key = "prime_access_cycle"
+started_at = "2026-08-12"
+ended_at = "2026-11-11"
+notes = "Quarterly Prime Access rotation"
+
+[[occurrences]]
+catalyst_key = "mainline_update"
+started_at = "2026-06-17"
+ended_at = "2026-06-17"
+notes = "Summer mainline update & Riven disposition pass"
+
+[[occurrences]]
+catalyst_key = "mainline_update"
+started_at = "2026-09-23"
+ended_at = "2026-09-23"
+notes = "Autumn mainline update & Riven disposition pass"

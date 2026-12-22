@@ -1,6 +1,16 @@
 (() => {
   "use strict";
 
+  const API_BASE =
+    typeof window !== "undefined" && window.__WFM_API_BASE__
+      ? String(window.__WFM_API_BASE__).replace(/\/+$/, "")
+      : "";
+
+  function apiUrl(path) {
+    const clean = String(path || "").replace(/^\.?\//, "");
+    return API_BASE ? `${API_BASE}/${clean}` : `./${clean}`;
+  }
+
   const STARTER_PRIME_SETS = [
     "wisp_prime_set",
     "gauss_prime_set",
@@ -10,6 +20,15 @@
   ];
 
   const STATIC_PINS_KEY = "wfm_static_pins";
+  const STATIC_PRESETS_KEY = "wfm_static_presets";
+  const STATIC_TRADE_LOG_KEY = "wfm_static_trade_log";
+
+  const MOD_COSTS = {
+    common: { endoPerUnit: 10, creditsPerUnit: 483 },
+    uncommon: { endoPerUnit: 20, creditsPerUnit: 966 },
+    rare: { endoPerUnit: 30, creditsPerUnit: 1449 },
+    legendary: { endoPerUnit: 40, creditsPerUnit: 1932 },
+  };
 
   const state = {
     activeTab: "spreads",
@@ -19,6 +38,12 @@
     staticWatchlistBase: [],
     staticCatalog: null,
     staticItemsCache: new Map(),
+    catalogTagsMap: new Map(),
+    analyticsCache: {
+      ingame: { ducats: null, endo: null, relics: null },
+      online: { ducats: null, endo: null, relics: null },
+      all: { ducats: null, endo: null, relics: null },
+    },
     health: {
       ok: true,
       rps: 1.5,
@@ -29,6 +54,30 @@
     watchlistMap: new Map(),
     spreads: [],
     arbitrage: [],
+    valuations: [],
+    presets: [],
+    tradeLog: {
+      trades: [],
+      summary: {
+        total_trades: 0,
+        total_units: 0,
+        total_cost_plat: 0,
+        total_revenue_plat: 0,
+        total_profit_plat: 0,
+        avg_roi_pct: 0,
+        win_rate_pct: 0,
+      },
+    },
+    catalysts: {
+      occurrences: [],
+      statuses: [],
+    },
+    stream: {
+      state: "stopped",
+      activeSubscriptions: 0,
+      eventSource: null,
+      refreshTimer: null,
+    },
     expandedSets: new Set(),
     scanBusy: false,
     inspector: {
@@ -40,6 +89,10 @@
       amberStars: null,
       cyanStars: null,
       variantLabel: null,
+      avg90d: null,
+      vs90d: null,
+      trendDelta: null,
+      recurrenceHints: [],
       status: "ingame",
       window: "90days",
       orders: [],
@@ -48,6 +101,10 @@
   };
 
   const els = {
+    liveStreamPill: document.getElementById("live-stream-pill"),
+    liveStreamStatus: document.getElementById("live-stream-status"),
+    liveStreamBtn: document.getElementById("live-stream-btn"),
+    liveStreamBtnLabel: document.getElementById("live-stream-btn-label"),
     healthRps: document.getElementById("health-rps"),
     healthCatalog: document.getElementById("health-catalog"),
     refreshCatalogBtn: document.getElementById("refresh-catalog-btn"),
@@ -57,14 +114,19 @@
     tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
     tabCountSpreads: document.getElementById("tab-count-spreads"),
     tabCountArbitrage: document.getElementById("tab-count-arbitrage"),
+    tabCountValuations: document.getElementById("tab-count-valuations"),
+    tabCountTrades: document.getElementById("tab-count-trades"),
     tabCountWatchlist: document.getElementById("tab-count-watchlist"),
 
     viewSpreads: document.getElementById("view-spreads"),
     viewArbitrage: document.getElementById("view-arbitrage"),
+    viewValuations: document.getElementById("view-valuations"),
+    viewTrades: document.getElementById("view-trades"),
     viewScanner: document.getElementById("view-scanner"),
 
     // Spreads
     spreadStatus: document.getElementById("spread-status"),
+    spreadQty: document.getElementById("spread-qty"),
     spreadMinProfit: document.getElementById("spread-min-profit"),
     spreadMinRoi: document.getElementById("spread-min-roi"),
     spreadMinOrders: document.getElementById("spread-min-orders"),
@@ -73,6 +135,8 @@
     spreadSort: document.getElementById("spread-sort"),
     spreadWatchlistOnly: document.getElementById("spread-watchlist-only"),
     spreadsSummary: document.getElementById("spreads-summary"),
+    exportSpreadsCsvBtn: document.getElementById("export-spreads-csv-btn"),
+    exportSpreadsJsonBtn: document.getElementById("export-spreads-json-btn"),
     spreadsEmpty: document.getElementById("spreads-empty"),
     spreadsTableWrap: document.getElementById("spreads-table-wrap"),
     spreadsTbody: document.getElementById("spreads-tbody"),
@@ -86,11 +150,52 @@
     arbIncludeIncomplete: document.getElementById("arb-include-incomplete"),
     arbWatchlistOnly: document.getElementById("arb-watchlist-only"),
     arbitrageSummary: document.getElementById("arbitrage-summary"),
+    exportArbCsvBtn: document.getElementById("export-arb-csv-btn"),
+    exportArbJsonBtn: document.getElementById("export-arb-json-btn"),
     arbitrageEmpty: document.getElementById("arbitrage-empty"),
     arbitrageTableWrap: document.getElementById("arbitrage-table-wrap"),
     arbitrageTbody: document.getElementById("arbitrage-tbody"),
 
-    // Scanner & Watchlist
+    // Valuations
+    valKind: document.getElementById("val-kind"),
+    valStatus: document.getElementById("val-status"),
+    valRarityField: document.getElementById("val-rarity-field"),
+    valRarity: document.getElementById("val-rarity"),
+    valMinProfitField: document.getElementById("val-min-profit-field"),
+    valMinProfit: document.getElementById("val-min-profit"),
+    valEndoCostField: document.getElementById("val-endo-cost-field"),
+    valEndoCost: document.getElementById("val-endo-cost"),
+    valQuery: document.getElementById("val-query"),
+    valWatchlistWrap: document.getElementById("val-watchlist-wrap"),
+    valWatchlistOnly: document.getElementById("val-watchlist-only"),
+    valuationsSummary: document.getElementById("valuations-summary"),
+    valuationsEmpty: document.getElementById("valuations-empty"),
+    valuationsTableWrap: document.getElementById("valuations-table-wrap"),
+    valuationsThead: document.getElementById("valuations-thead"),
+    valuationsTbody: document.getElementById("valuations-tbody"),
+
+    // Trade Log
+    tradesModeNote: document.getElementById("trades-mode-note"),
+    tradeSumProfit: document.getElementById("trade-sum-profit"),
+    tradeSumRoi: document.getElementById("trade-sum-roi"),
+    tradeSumWinrate: document.getElementById("trade-sum-winrate"),
+    tradeSumCount: document.getElementById("trade-sum-count"),
+    tradeLogForm: document.getElementById("trade-log-form"),
+    tradeUrlName: document.getElementById("trade-url-name"),
+    tradeVariantLabel: document.getElementById("trade-variant-label"),
+    tradeStrategy: document.getElementById("trade-strategy"),
+    tradeBuyPlat: document.getElementById("trade-buy-plat"),
+    tradeSellPlat: document.getElementById("trade-sell-plat"),
+    tradeQuantity: document.getElementById("trade-quantity"),
+    tradeNotes: document.getElementById("trade-notes"),
+    tradesEmpty: document.getElementById("trades-empty"),
+    tradesTableWrap: document.getElementById("trades-table-wrap"),
+    tradeLogTbody: document.getElementById("trade-log-tbody"),
+
+    // Scanner & Presets
+    presetPills: document.getElementById("preset-pills"),
+    presetNameInput: document.getElementById("preset-name-input"),
+    savePresetBtn: document.getElementById("save-preset-btn"),
     scanForm: document.getElementById("scan-form"),
     scanMode: document.getElementById("scan-mode"),
     scanTagField: document.getElementById("scan-tag-field"),
@@ -119,6 +224,11 @@
     reportErrorsWrap: document.getElementById("report-errors-wrap"),
     reportErrorsList: document.getElementById("report-errors-list"),
 
+    exportWatchlistBtn: document.getElementById("export-watchlist-btn"),
+    importWatchlistBtn: document.getElementById("import-watchlist-btn"),
+    importWatchlistFile: document.getElementById("import-watchlist-file"),
+    importWatchlistText: document.getElementById("import-watchlist-text"),
+    importWatchlistTextBtn: document.getElementById("import-watchlist-text-btn"),
     pinStarterSetsBtn: document.getElementById("pin-starter-sets-btn"),
     catalogSearchInput: document.getElementById("catalog-search-input"),
     catalogSearchTag: document.getElementById("catalog-search-tag"),
@@ -130,18 +240,49 @@
     watchlistTableWrap: document.getElementById("watchlist-table-wrap"),
     watchlistTbody: document.getElementById("watchlist-tbody"),
 
+    // Catalysts
+    catalystsPanel: document.getElementById("catalysts-panel"),
+    catalystsSummaryBadge: document.getElementById("catalysts-summary-badge"),
+    catalystsStatus: document.getElementById("catalysts-status"),
+    syncCatalystsBtn: document.getElementById("sync-catalysts-btn"),
+    catalystsStatusTbody: document.getElementById("catalysts-status-tbody"),
+    catalystForm: document.getElementById("catalyst-form"),
+    catKey: document.getElementById("cat-key"),
+    catTitle: document.getElementById("cat-title"),
+    catCategory: document.getElementById("cat-category"),
+    catStartedAt: document.getElementById("cat-started-at"),
+    catEndedAt: document.getElementById("cat-ended-at"),
+    catTags: document.getElementById("cat-tags"),
+    catSlugs: document.getElementById("cat-slugs"),
+    catNotes: document.getElementById("cat-notes"),
+    catSubmitBtn: document.getElementById("cat-submit-btn"),
+    catalystsManualWrap: document.getElementById("catalysts-manual-wrap"),
+    catalystsManualList: document.getElementById("catalysts-manual-list"),
+
     // Inspector
     inspectorPanel: document.getElementById("inspector-panel"),
     inspectorTitle: document.getElementById("inspector-title"),
     inspectorSlug: document.getElementById("inspector-slug"),
     inspectorVariant: document.getElementById("inspector-variant"),
+    inspectorMetaBadges: document.getElementById("inspector-meta-badges"),
     inspectorCloseBtn: document.getElementById("inspector-close-btn"),
     inspectorFetchedAt: document.getElementById("inspector-fetched-at"),
+    inspectorLogTradeBtn: document.getElementById("inspector-log-trade-btn"),
     inspectorPinBtn: document.getElementById("inspector-pin-btn"),
     inspectorRefreshBtn: document.getElementById("inspector-refresh-btn"),
     inspectorBookMeta: document.getElementById("inspector-book-meta"),
     inspectorBuysTbody: document.getElementById("inspector-buys-tbody"),
     inspectorSellsTbody: document.getElementById("inspector-sells-tbody"),
+    inspectorRankCalcSection: document.getElementById("inspector-rank-calc-section"),
+    calcRankPair: document.getElementById("calc-rank-pair"),
+    calcModRarity: document.getElementById("calc-mod-rarity"),
+    calcEndoCost: document.getElementById("calc-endo-cost"),
+    calcPrices: document.getElementById("calc-prices"),
+    calcEndo: document.getElementById("calc-endo"),
+    calcCredits: document.getElementById("calc-credits"),
+    calcNetMargin: document.getElementById("calc-net-margin"),
+    calcPlatPerEndo: document.getElementById("calc-plat-per-endo"),
+    calcNote: document.getElementById("calc-note"),
     inspectorWindow: document.getElementById("inspector-window"),
     inspectorRank: document.getElementById("inspector-rank"),
     inspectorStatsRefreshBtn: document.getElementById("inspector-stats-refresh-btn"),
@@ -167,6 +308,11 @@
     if (v === null || v === undefined || Number.isNaN(Number(v))) return "n/a";
     const num = Number(v);
     return digits > 0 ? num.toFixed(digits).replace(/\.0$/, "") : String(Math.round(num));
+  }
+
+  function fmtInt(v) {
+    if (v === null || v === undefined || Number.isNaN(Number(v))) return "n/a";
+    return Math.round(Number(v)).toLocaleString();
   }
 
   function fmtPlat(v) {
@@ -196,6 +342,12 @@
     return `${Math.floor(diff / 86400)}d ago`;
   }
 
+  function capitalizeWord(s) {
+    const t = String(s || "").trim();
+    if (!t) return "";
+    return t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
+  }
+
   function setStatus(msg, tone = "normal") {
     els.globalStatus.textContent = msg || "";
     els.globalStatus.classList.remove("is-error", "is-success");
@@ -217,6 +369,11 @@
     if (!res.ok) {
       const err = new Error(body.error || `Request failed (HTTP ${res.status})`);
       err.status = res.status;
+      err.code = body.code || null;
+      err.retryAfterSeconds =
+        body.retry_after_seconds !== undefined && body.retry_after_seconds !== null
+          ? Number(body.retry_after_seconds)
+          : null;
       throw err;
     }
     return body;
@@ -233,26 +390,229 @@
     return `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   }
 
-  function readStaticPins() {
+  // P1.4 Pure Client-Side Whisper Formatter & Clipboard Helper
+  function formatWhisper({ side, ingameName, itemName, platinum, rank, subtype, amberStars, cyanStars }) {
+    const variantParts = [];
+    if (rank !== null && rank !== undefined && rank !== "" && Number(rank) >= 0) {
+      variantParts.push(`rank ${Number(rank)}`);
+    }
+    if (subtype) {
+      const sub = capitalizeWord(subtype);
+      if (sub) variantParts.push(sub);
+    }
+    const hasAmber = amberStars !== null && amberStars !== undefined && amberStars !== "";
+    const hasCyan = cyanStars !== null && cyanStars !== undefined && cyanStars !== "";
+    if (hasAmber || hasCyan) {
+      variantParts.push(`${Number(amberStars ?? 0)}A / ${Number(cyanStars ?? 0)}C`);
+    }
+    const suffix = variantParts.length > 0 ? ` (${variantParts.join(", ")})` : "";
+    const verb = side === "buy" ? "sell" : "buy";
+    return `/w ${ingameName} Hi! I want to ${verb}: "${itemName}${suffix}" for ${Math.round(Number(platinum))} platinum. (warframe.market)`;
+  }
+
+  async function copyTextToClipboard(text, btnEl = null) {
+    let copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      ta.style.top = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        copied = document.execCommand("copy");
+      } catch {
+        copied = false;
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+    if (copied) {
+      if (btnEl) {
+        const orig = btnEl.dataset.origLabel || btnEl.textContent;
+        btnEl.dataset.origLabel = orig;
+        btnEl.textContent = "Copied";
+        setTimeout(() => {
+          if (btnEl.isConnected) btnEl.textContent = orig;
+        }, 1600);
+      }
+      setStatus(`Copied whisper: ${text}`, "success");
+    } else {
+      setStatus("Clipboard write blocked. Copy manually from order details.", "error");
+    }
+    return copied;
+  }
+
+  async function downloadBlob(blob, filename) {
+    if (typeof window !== "undefined" && window.__TAURI__?.core?.invoke) {
+      const content = await blob.text();
+      const savedPath = await window.__TAURI__.core.invoke("save_export_file", {
+        filename,
+        content,
+      });
+      return savedPath;
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return null;
+  }
+
+  function csvEscape(val) {
+    if (val === null || val === undefined) return "";
+    const s = String(val);
+    if (/[",\n\r]/.test(s)) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  }
+
+  function staticSpreadsToCsv(rows) {
+    const header = [
+      "url_name",
+      "item_name",
+      "variant_label",
+      "rank",
+      "subtype",
+      "amber_stars",
+      "cyan_stars",
+      "best_buy",
+      "best_sell",
+      "spread_plat",
+      "executable_spread_plat",
+      "roi_pct",
+      "buy_order_count",
+      "sell_order_count",
+      "buy_quantity",
+      "sell_quantity",
+      "volume_48h",
+      "avg_price_48h",
+      "avg_price_90d",
+      "price_vs_90d_pct",
+      "outlier_warning",
+      "fetched_at",
+    ].join(",");
+    const lines = rows.map((op) =>
+      [
+        op.url_name,
+        op.item_name,
+        op.variant_label ?? "",
+        op.rank,
+        op.subtype ?? "",
+        op.amber_stars ?? "",
+        op.cyan_stars ?? "",
+        op.best_buy,
+        op.best_sell,
+        op.spread_plat,
+        op.executable_spread_plat,
+        op.roi_pct,
+        op.buy_order_count,
+        op.sell_order_count,
+        op.buy_quantity,
+        op.sell_quantity,
+        op.volume_48h ?? "",
+        op.avg_price_48h ?? "",
+        op.avg_price_90d ?? "",
+        op.price_vs_90d_pct ?? "",
+        Boolean(op.outlier_warning),
+        op.fetched_at ?? "",
+      ]
+        .map(csvEscape)
+        .join(",")
+    );
+    return `${[header, ...lines].join("\n")}\n`;
+  }
+
+  function staticArbitrageToCsv(rows) {
+    const header = [
+      "set_url_name",
+      "set_name",
+      "complete",
+      "parts_buy_cost_plat",
+      "parts_bid_cost_plat",
+      "set_best_sell",
+      "set_best_buy",
+      "profit_plat",
+      "roi_pct",
+      "instant_profit_plat",
+      "instant_roi_pct",
+      "missing_parts",
+      "parts_summary",
+      "fetched_at",
+    ].join(",");
+    const lines = rows.map((op) => {
+      const missing = Array.isArray(op.missing_parts) ? op.missing_parts.join("; ") : "";
+      const summary = Array.isArray(op.parts)
+        ? op.parts
+            .map((p) => `${p.quantity}x ${p.part_url_name}:${p.unit_min_sell_plat ?? "missing"}`)
+            .join("; ")
+        : "";
+      return [
+        op.set_url_name,
+        op.set_name,
+        Boolean(op.complete),
+        op.parts_buy_cost_plat ?? "",
+        op.parts_bid_cost_plat ?? "",
+        op.set_best_sell ?? "",
+        op.set_best_buy ?? "",
+        op.profit_plat ?? "",
+        op.roi_pct ?? "",
+        op.instant_profit_plat ?? "",
+        op.instant_roi_pct ?? "",
+        missing,
+        summary,
+        op.fetched_at ?? "",
+      ]
+        .map(csvEscape)
+        .join(",");
+    });
+    return `${[header, ...lines].join("\n")}\n`;
+  }
+
+  // LocalStorage Helpers for Static Mode
+  function readJsonStorage(key, fallback) {
     try {
-      const raw = window.localStorage.getItem(STATIC_PINS_KEY);
-      if (!raw) return { added: {}, removed: [] };
-      const parsed = JSON.parse(raw);
-      return {
-        added: parsed && typeof parsed.added === "object" && parsed.added ? parsed.added : {},
-        removed: Array.isArray(parsed?.removed) ? parsed.removed : [],
-      };
+      const raw = window.localStorage.getItem(key);
+      if (!raw) return fallback;
+      return JSON.parse(raw);
     } catch {
-      return { added: {}, removed: [] };
+      return fallback;
     }
   }
 
-  function writeStaticPins(pins) {
+  function writeJsonStorage(key, value) {
     try {
-      window.localStorage.setItem(STATIC_PINS_KEY, JSON.stringify(pins));
+      window.localStorage.setItem(key, JSON.stringify(value));
     } catch {
       // Ignore storage quota/privacy errors in static mode.
     }
+  }
+
+  function readStaticPins() {
+    const parsed = readJsonStorage(STATIC_PINS_KEY, null);
+    return {
+      added: parsed && typeof parsed.added === "object" && parsed.added ? parsed.added : {},
+      removed: Array.isArray(parsed?.removed) ? parsed.removed : [],
+    };
+  }
+
+  function writeStaticPins(pins) {
+    writeJsonStorage(STATIC_PINS_KEY, pins);
   }
 
   function mergeStaticWatchlist() {
@@ -281,7 +641,7 @@
         item_name: cat?.item_name || slug,
         category: category || "custom",
         tags,
-        is_set: tags.some((t) => t.toLowerCase() === "set") || slug.endsWith("_set"),
+        is_set: tags.some((t) => String(t).toLowerCase() === "set") || slug.endsWith("_set"),
         added_at: Math.floor(Date.now() / 1000),
         last_scanned_at: null,
         order_count: 0,
@@ -291,6 +651,20 @@
     return Array.from(bySlug.values());
   }
 
+  function getItemTags(urlName) {
+    const fromWatch = state.watchlistMap.get(urlName)?.tags;
+    if (Array.isArray(fromWatch) && fromWatch.length > 0) return fromWatch;
+    const fromSpread = state.spreads.find((s) => s.url_name === urlName)?.tags;
+    if (Array.isArray(fromSpread) && fromSpread.length > 0) return fromSpread;
+    const fromCatalogMap = state.catalogTagsMap.get(urlName);
+    if (Array.isArray(fromCatalogMap) && fromCatalogMap.length > 0) return fromCatalogMap;
+    if (Array.isArray(state.staticCatalog)) {
+      const cat = state.staticCatalog.find((c) => c.url_name === urlName);
+      if (Array.isArray(cat?.tags)) return cat.tags;
+    }
+    return [];
+  }
+
   function applyStaticModeUi(meta) {
     els.healthRps.textContent = `Snapshot · ${fmtTimeAgo(meta.generated_at)}`;
     els.healthCatalog.textContent = `${state.health.catalog_count.toLocaleString()} catalog items`;
@@ -298,13 +672,24 @@
     els.refreshCatalogBtn.disabled = true;
     const refreshSpan = els.refreshCatalogBtn.querySelector("span");
     if (refreshSpan) refreshSpan.textContent = "Static Snapshot";
-    els.refreshCatalogBtn.title = "GitHub Pages static snapshot mode. Run cargo run -p wfm-web locally for live refreshes.";
+    els.refreshCatalogBtn.title =
+      "GitHub Pages static snapshot mode. Run cargo run -p wfm-web locally for live refreshes.";
+
+    els.liveStreamBtn.disabled = true;
+    els.liveStreamBtnLabel.textContent = "Live Stream";
+    els.liveStreamStatus.textContent = "Live Stream: Static";
+    els.liveStreamPill.classList.remove("is-connected", "is-connecting", "is-error");
 
     els.runScanBtn.disabled = true;
     els.runScanLabel.textContent = "Static Snapshot (Read-Only)";
     els.scanEtaBadge.textContent = "GitHub Pages Snapshot";
     els.scanEtaDetail.textContent =
       "Pre-scanned via GitHub Actions. Run cargo run -p wfm-web locally for live on-demand scans.";
+
+    els.syncCatalystsBtn.disabled = true;
+    els.catSubmitBtn.disabled = true;
+    els.catalystsStatus.textContent = "Static snapshot baseline (read-only).";
+    els.tradesModeNote.textContent = "Browser localStorage ledger";
 
     els.inspectorRefreshBtn.hidden = true;
     els.inspectorStatsRefreshBtn.hidden = true;
@@ -313,24 +698,34 @@
       renderScanReport(meta.last_scan_report);
     }
     setStatus(
-      `Viewing static snapshot generated ${fmtTimeAgo(meta.generated_at)} (${Number(meta.scanned_items_count ?? 0)} items).`,
+      `Viewing static snapshot generated ${fmtTimeAgo(meta.generated_at)} (${Number(
+        meta.scanned_items_count ?? 0
+      )} items).`,
       "normal"
     );
   }
 
-  // Health
+  // Health & Catalysts Upfront Load
   async function loadHealth() {
     try {
-      const data = await apiJson("./api/health");
+      const data = await apiJson(apiUrl("./api/health"));
       state.staticMode = false;
       state.health.ok = Boolean(data.ok);
       state.health.rps = Number(data.rps) > 0 ? Number(data.rps) : 1.5;
       state.health.catalog_count = Number(data.catalog_count ?? 0);
       els.healthRps.textContent = `${state.health.rps.toFixed(1).replace(/\.0$/, "")} req/s`;
       els.healthCatalog.textContent = `${state.health.catalog_count.toLocaleString()} catalog items`;
+      els.tradesModeNote.textContent = "SQLite portfolio ledger";
       updateScanEta();
       return;
-    } catch {
+    } catch (err) {
+      if (API_BASE) {
+        state.staticMode = false;
+        state.health.ok = false;
+        els.healthRps.textContent = "Backend offline";
+        setStatus(`Desktop backend connection error (${API_BASE}): ${err.message}`, "error");
+        return;
+      }
       // No live backend detected — try static GitHub Pages snapshot.
     }
 
@@ -355,18 +750,23 @@
   }
 
   async function refreshCatalog() {
-    if (state.staticMode) return;
+    if (state.staticMode) return false;
     els.refreshCatalogBtn.disabled = true;
     setStatus("Refreshing full catalog from warframe.market v2...");
     try {
-      const res = await apiJson("./api/items/refresh", { method: "POST" });
-      setStatus(`Catalog updated: ${Number(res.saved ?? 0).toLocaleString()} items saved locally.`, "success");
+      const res = await apiJson(apiUrl("./api/items/refresh"), { method: "POST" });
+      setStatus(
+        `Catalog updated: ${Number(res.saved ?? 0).toLocaleString()} items saved locally.`,
+        "success"
+      );
       await loadHealth();
       if (els.catalogSearchInput.value.trim()) {
         await searchCatalog();
       }
+      return true;
     } catch (err) {
       setStatus(`Catalog refresh failed: ${err.message}`, "error");
+      return false;
     } finally {
       els.refreshCatalogBtn.disabled = false;
     }
@@ -383,12 +783,18 @@
     }
     els.viewSpreads.hidden = tabName !== "spreads";
     els.viewArbitrage.hidden = tabName !== "arbitrage";
+    els.viewValuations.hidden = tabName !== "valuations";
+    els.viewTrades.hidden = tabName !== "trades";
     els.viewScanner.hidden = tabName !== "scanner";
 
     if (tabName === "spreads") loadSpreads();
     if (tabName === "arbitrage") loadArbitrage();
+    if (tabName === "valuations") loadValuations();
+    if (tabName === "trades") loadTradeLog();
     if (tabName === "scanner") {
       loadWatchlist();
+      loadPresets();
+      loadCatalysts();
       updateScanEta();
     }
   }
@@ -398,7 +804,7 @@
     try {
       const items = state.staticMode
         ? mergeStaticWatchlist()
-        : await apiJson("./api/watchlist/items");
+        : await apiJson(apiUrl("./api/watchlist/items"));
       state.watchlist = Array.isArray(items) ? items : [];
       state.watchlistMap.clear();
       for (const item of state.watchlist) {
@@ -475,10 +881,10 @@
           setStatus(`Pinned ${urlName} to local browser watchlist.`, "success");
         }
       } else if (pinned) {
-        await apiJson(`./api/watchlist/items/${encodeURIComponent(urlName)}`, { method: "DELETE" });
+        await apiJson(apiUrl(`./api/watchlist/items/${encodeURIComponent(urlName)}`), { method: "DELETE" });
         setStatus(`Removed ${urlName} from watchlist.`, "normal");
       } else {
-        await apiJson("./api/watchlist/items", {
+        await apiJson(apiUrl("./api/watchlist/items"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url_name: urlName, category }),
@@ -488,6 +894,7 @@
       await loadWatchlist();
       if (state.activeTab === "spreads") loadSpreads();
       if (state.activeTab === "arbitrage") loadArbitrage();
+      if (state.activeTab === "valuations") loadValuations();
       if (els.catalogSearchInput.value.trim()) await searchCatalog();
     } catch (err) {
       setStatus(`Watchlist update failed: ${err.message}`, "error");
@@ -524,12 +931,13 @@
       }
 
       if (state.health.catalog_count === 0) {
-        await refreshCatalog();
+        const ok = await refreshCatalog();
+        if (!ok) return;
       }
       let added = 0;
       for (const slug of STARTER_PRIME_SETS) {
         if (!state.watchlistMap.has(slug)) {
-          await apiJson("./api/watchlist/items", {
+          await apiJson(apiUrl("./api/watchlist/items"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ url_name: slug, category: "prime_set" }),
@@ -551,6 +959,159 @@
     }
   }
 
+  // P1.3 Watchlist Export & Import (never triggers scan)
+  async function exportWatchlist() {
+    try {
+      let bundle;
+      if (state.staticMode) {
+        bundle = {
+          version: 1,
+          exported_at: Math.floor(Date.now() / 1000),
+          items: state.watchlist.map((w) => ({
+            url_name: w.url_name,
+            category: w.category || "custom",
+            added_at: Number(w.added_at || Math.floor(Date.now() / 1000)),
+          })),
+        };
+      } else {
+        bundle = await apiJson(apiUrl("./api/watchlist/export"));
+      }
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+      const savedPath = await downloadBlob(blob, "wfm-watchlist.json");
+      const count = Array.isArray(bundle.items) ? bundle.items.length : 0;
+      setStatus(
+        savedPath
+          ? `Saved wfm-watchlist.json (${count} items) to ${savedPath}`
+          : `Exported ${count} watchlist items.`,
+        "success"
+      );
+    } catch (err) {
+      setStatus(`Watchlist export failed: ${err.message}`, "error");
+    }
+  }
+
+  function normalizeWatchlistImportInput(rawText) {
+    const trimmed = String(rawText || "").trim();
+    if (!trimmed) throw new Error("Watchlist input is empty.");
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) return parsed;
+      if (parsed && typeof parsed === "object" && Array.isArray(parsed.items)) return parsed;
+      throw new Error("Expected JSON array or { items: [...] } bundle.");
+    } catch (e) {
+      if (trimmed.startsWith("{") || trimmed.startsWith("[")) throw e;
+      return trimmed
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+  }
+
+  async function importWatchlistPayload(payload) {
+    try {
+      if (state.staticMode) {
+        if (state.staticCatalog === null) {
+          try {
+            state.staticCatalog = await apiJson("./snapshot/catalog.json");
+          } catch {
+            state.staticCatalog = [];
+          }
+        }
+        const rawItems = Array.isArray(payload)
+          ? payload
+          : Array.isArray(payload?.items)
+          ? payload.items
+          : [];
+        const catalogSet =
+          Array.isArray(state.staticCatalog) && state.staticCatalog.length > 0
+            ? new Set(state.staticCatalog.map((c) => c.url_name))
+            : null;
+
+        const seen = new Set();
+        const pins = readStaticPins();
+        const removedSet = new Set(pins.removed);
+        let added = 0;
+        let skippedDuplicates = 0;
+        const unknownSlugs = [];
+
+        for (const entry of rawItems) {
+          const slug = String(typeof entry === "string" ? entry : entry?.url_name || "").trim();
+          if (!slug || seen.has(slug)) continue;
+          seen.add(slug);
+
+          if (state.watchlistMap.has(slug)) {
+            skippedDuplicates += 1;
+            continue;
+          }
+          if (catalogSet && !catalogSet.has(slug)) {
+            unknownSlugs.push(slug);
+            continue;
+          }
+          if (!catalogSet) {
+            unknownSlugs.push(slug);
+          }
+
+          const category =
+            typeof entry === "object" && entry?.category ? String(entry.category) : "custom";
+          removedSet.delete(slug);
+          if (!state.staticWatchlistBase.some((i) => i.url_name === slug)) {
+            pins.added[slug] = category;
+          }
+          added += 1;
+        }
+        pins.removed = Array.from(removedSet);
+        writeStaticPins(pins);
+        await loadWatchlist();
+        setStatus(
+          `Imported watchlist locally: ${added} added, ${skippedDuplicates} duplicates skipped${
+            unknownSlugs.length ? `, ${unknownSlugs.length} unknown` : ""
+          }.`,
+          "success"
+        );
+        return;
+      }
+
+      const report = await apiJson(apiUrl("./api/watchlist/import"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      await loadWatchlist();
+      setStatus(
+        `Imported watchlist: ${report.added} added, ${report.skipped_duplicates} duplicates skipped${
+          report.unknown_slugs?.length ? `, ${report.unknown_slugs.length} unknown` : ""
+        }.`,
+        "success"
+      );
+    } catch (err) {
+      setStatus(`Watchlist import failed: ${err.message}`, "error");
+    }
+  }
+
+  // P3.2 Recurrence Badges Helper
+  function renderRecurrenceBadges(hints, maxCount = 2) {
+    if (!Array.isArray(hints) || hints.length === 0) return "";
+    return hints
+      .slice(0, maxCount)
+      .map((h) => {
+        const phase = String(h.phase || "unknown").toLowerCase();
+        let cls = "badge";
+        let phaseText = "";
+        if (phase === "overdue") {
+          cls = "badge badge-warning";
+          phaseText = " (Overdue)";
+        } else if (phase === "approaching") {
+          cls = "badge badge-warning";
+          phaseText = " (Approaching)";
+        } else if (phase === "post_event_trough") {
+          cls = "badge badge-profit";
+        }
+        const label = `${h.title || h.catalyst_key} · ${h.days_since_last}d${phaseText}`;
+        return `<span class="${cls}" title="${esc(label)}">${esc(label)}</span>`;
+      })
+      .join("");
+  }
+
   function cmpOptNumDesc(a, b) {
     const aOk = a !== null && a !== undefined;
     const bOk = b !== null && b !== undefined;
@@ -560,8 +1121,14 @@
     return 0;
   }
 
+  function getMultiUnitMetric(op, qty) {
+    if (qty <= 1 || !Array.isArray(op?.multi_unit)) return null;
+    return op.multi_unit.find((m) => Number(m.qty) === qty) || null;
+  }
+
   function filterStaticSpreads() {
     const status = els.spreadStatus.value || "ingame";
+    const qty = Math.max(1, Number(els.spreadQty.value || 1));
     const minProfit = Number(els.spreadMinProfit.value || 0);
     const minRoi = Number(els.spreadMinRoi.value || 0);
     const minOrders = Math.max(1, Number(els.spreadMinOrders.value || 1));
@@ -586,16 +1153,47 @@
       if (Number(op.buy_order_count || 0) < minOrders || Number(op.sell_order_count || 0) < minOrders) {
         return false;
       }
-      if (Number(op.spread_plat) < minProfit || Number(op.roi_pct) < minRoi) return false;
+      if (qty > 1) {
+        const mu = getMultiUnitMetric(op, qty);
+        if (!mu || !mu.available || mu.avg_spread_per_unit === null || mu.avg_spread_per_unit === undefined) {
+          return false;
+        }
+        const unitAvg = Number(mu.avg_spread_per_unit);
+        const unitRoi = Number(op.best_buy) > 0 ? (unitAvg / Number(op.best_buy)) * 100 : 0;
+        if (unitAvg < minProfit || unitRoi < minRoi) return false;
+      } else {
+        if (Number(op.spread_plat) < minProfit || Number(op.roi_pct) < minRoi) return false;
+      }
       return true;
     });
 
     filtered.sort((a, b) => {
       let primary = 0;
-      if (sort === "roi") primary = Number(b.roi_pct) - Number(a.roi_pct);
-      else if (sort === "liquidity") primary = Number(b.liquidity_score) - Number(a.liquidity_score);
-      else if (sort === "volume") primary = Number(b.volume_48h || 0) - Number(a.volume_48h || 0);
-      else primary = Number(b.spread_plat) - Number(a.spread_plat);
+      if (qty > 1) {
+        const muA = getMultiUnitMetric(a, qty);
+        const muB = getMultiUnitMetric(b, qty);
+        if (sort === "roi") {
+          const roiA = Number(a.best_buy) > 0 ? (Number(muA?.avg_spread_per_unit || 0) / Number(a.best_buy)) * 100 : 0;
+          const roiB = Number(b.best_buy) > 0 ? (Number(muB?.avg_spread_per_unit || 0) / Number(b.best_buy)) * 100 : 0;
+          primary = roiB - roiA;
+        } else if (sort === "liquidity") {
+          primary = Number(b.liquidity_score) - Number(a.liquidity_score);
+        } else if (sort === "volume") {
+          primary = Number(b.volume_48h || 0) - Number(a.volume_48h || 0);
+        } else {
+          primary =
+            Number(muB?.slippage_adjusted_spread_plat || 0) -
+            Number(muA?.slippage_adjusted_spread_plat || 0);
+        }
+      } else if (sort === "roi") {
+        primary = Number(b.roi_pct) - Number(a.roi_pct);
+      } else if (sort === "liquidity") {
+        primary = Number(b.liquidity_score) - Number(a.liquidity_score);
+      } else if (sort === "volume") {
+        primary = Number(b.volume_48h || 0) - Number(a.volume_48h || 0);
+      } else {
+        primary = Number(b.spread_plat) - Number(a.spread_plat);
+      }
       return (
         primary ||
         Number(b.roi_pct) - Number(a.roi_pct) ||
@@ -613,13 +1211,17 @@
     if (state.staticMode) {
       state.spreads = filterStaticSpreads();
       els.tabCountSpreads.textContent = String(state.spreads.length);
-      els.spreadsSummary.textContent = `${state.spreads.length} opportunities (${els.spreadStatus.value})`;
+      const qty = Math.max(1, Number(els.spreadQty.value || 1));
+      els.spreadsSummary.textContent = `${state.spreads.length} opportunities (${els.spreadStatus.value}${
+        qty > 1 ? `, ${qty}x depth` : ""
+      })`;
       renderSpreads();
       return;
     }
 
     const qs = new URLSearchParams({
       status: els.spreadStatus.value,
+      qty: els.spreadQty.value || "1",
       min_profit: els.spreadMinProfit.value || "0",
       min_roi: els.spreadMinRoi.value || "0",
       min_orders: els.spreadMinOrders.value || "1",
@@ -631,10 +1233,13 @@
     });
 
     try {
-      const data = await apiJson(`./api/trades/spreads?${qs}`);
+      const data = await apiJson(apiUrl(`./api/trades/spreads?${qs}`));
       state.spreads = Array.isArray(data.opportunities) ? data.opportunities : [];
       els.tabCountSpreads.textContent = String(state.spreads.length);
-      els.spreadsSummary.textContent = `${state.spreads.length} opportunities (${data.status || els.spreadStatus.value})`;
+      const qty = Math.max(1, Number(els.spreadQty.value || 1));
+      els.spreadsSummary.textContent = `${state.spreads.length} opportunities (${data.status || els.spreadStatus.value}${
+        qty > 1 ? `, ${qty}x depth` : ""
+      })`;
       renderSpreads();
     } catch (err) {
       setStatus(`Failed to load spread flips: ${err.message}`, "error");
@@ -652,11 +1257,13 @@
         const desc = els.spreadsEmpty.querySelector("p");
         const actions = els.spreadsEmpty.querySelector(".empty-actions");
         if (heading) heading.textContent = "No spread opportunities match these filters";
-        if (desc) desc.textContent = "Try lowering Min Profit, switching Trader Status, or turning off Watchlist only.";
+        if (desc) desc.textContent = "Try lowering Min Profit, reducing Qty, or switching Trader Status.";
         if (actions) actions.hidden = true;
       }
       return;
     }
+
+    const qty = Math.max(1, Number(els.spreadQty.value || 1));
 
     els.spreadsTbody.innerHTML = state.spreads
       .map((op) => {
@@ -673,8 +1280,38 @@
         const outlierBadge = op.outlier_warning
           ? `<span class="badge badge-warning" title="Best ask is >30% below second ask">Outlier</span>`
           : "";
-        const execCls = op.executable_spread_plat > 0 ? "val-profit" : "val-muted";
+        const recurrenceBadges = renderRecurrenceBadges(op.recurrence_hints, 1);
+
+        const mu = qty > 1 ? getMultiUnitMetric(op, qty) : null;
+        const spreadVal = mu && mu.available ? mu.slippage_adjusted_spread_plat : op.spread_plat;
+        const execVal = mu && mu.available ? mu.executable_spread_plat : op.executable_spread_plat;
+        const roiVal =
+          mu && mu.available && Number(op.best_buy) > 0
+            ? (Number(mu.avg_spread_per_unit) / Number(op.best_buy)) * 100
+            : op.roi_pct;
+        const slipNote =
+          mu && mu.available
+            ? `<span class="sub-cell-note tabular">${esc(fmtNum(mu.avg_spread_per_unit, 1))}p/u · slip ${esc(
+                fmtPlat(mu.total_slippage_plat)
+              )}</span>`
+            : "";
+
+        const execCls = execVal > 0 ? "val-profit" : execVal < 0 ? "val-loss" : "val-muted";
         const volText = op.volume_48h !== null && op.volume_48h !== undefined ? fmtNum(op.volume_48h) : "n/a";
+        const avg90Text =
+          op.avg_price_90d !== null && op.avg_price_90d !== undefined
+            ? `${fmtNum(op.avg_price_90d, 1)}p`
+            : "n/a";
+        const vs90 = op.price_vs_90d_pct;
+        const vs90Text = fmtPct(vs90, true);
+        const vs90Cls =
+          vs90 !== null && vs90 !== undefined
+            ? Number(vs90) <= -10
+              ? "val-profit"
+              : Number(vs90) >= 15
+              ? "val-loss"
+              : ""
+            : "val-muted";
 
         return `
           <tr
@@ -695,17 +1332,20 @@
                   <button type="button" class="item-title-btn">${esc(op.item_name)}</button>
                   ${variantBadge}
                   ${outlierBadge}
+                  ${recurrenceBadges}
                 </div>
                 <span class="item-slug-line">${esc(op.url_name)}</span>
               </div>
             </td>
             <td class="num tabular">${esc(fmtPlat(op.best_buy))}</td>
             <td class="num tabular">${esc(fmtPlat(op.best_sell))}</td>
-            <td class="num tabular val-profit">${esc(fmtSignedPlat(op.spread_plat))}</td>
-            <td class="num tabular ${execCls}">${esc(fmtSignedPlat(op.executable_spread_plat))}</td>
-            <td class="num tabular val-profit">${esc(fmtPct(op.roi_pct))}</td>
+            <td class="num tabular val-profit">${esc(fmtSignedPlat(spreadVal))}${slipNote}</td>
+            <td class="num tabular ${execCls}">${esc(fmtSignedPlat(execVal))}</td>
+            <td class="num tabular val-profit">${esc(fmtPct(roiVal))}</td>
             <td class="num tabular">${esc(op.buy_order_count)} / ${esc(op.sell_order_count)}</td>
             <td class="num tabular">${esc(volText)}</td>
+            <td class="num tabular">${esc(avg90Text)}</td>
+            <td class="num tabular ${vs90Cls}">${esc(vs90Text)}</td>
             <td class="col-action">
               <button
                 type="button"
@@ -812,7 +1452,7 @@
     });
 
     try {
-      const data = await apiJson(`./api/trades/arbitrage?${qs}`);
+      const data = await apiJson(apiUrl(`./api/trades/arbitrage?${qs}`));
       state.arbitrage = Array.isArray(data.opportunities) ? data.opportunities : [];
       els.tabCountArbitrage.textContent = String(state.arbitrage.length);
       els.arbitrageSummary.textContent = `${state.arbitrage.length} sets (${data.status || els.arbStatus.value})`;
@@ -852,6 +1492,7 @@
         op.instant_profit_plat !== null && op.instant_profit_plat !== undefined && op.instant_profit_plat > 0
           ? `<span class="badge badge-profit">Instant</span>`
           : "";
+      const recurrenceBadges = renderRecurrenceBadges(op.recurrence_hints, 1);
 
       const profitCls = op.profit_plat > 0 ? "val-profit" : op.profit_plat < 0 ? "val-loss" : "val-muted";
       const instantCls =
@@ -881,6 +1522,7 @@
                   <button type="button" class="item-title-btn">${esc(op.set_name)}</button>
                   ${missingBadge}
                   ${instantBadge}
+                  ${recurrenceBadges}
                 </div>
                 <span class="item-slug-line">${esc(op.set_url_name)}</span>
               </div>
@@ -916,6 +1558,9 @@
             const statusPill = part.available
               ? ""
               : `<span class="badge badge-loss">Missing</span>`;
+            const copyBtn = part.available
+              ? `<button type="button" class="btn btn-ghost btn-sm copy-whisper-btn" data-copy-part-url="${esc(part.part_url_name)}" data-copy-part-name="${esc(part.part_name)}">Copy</button>`
+              : "";
             return `
               <li class="part-line">
                 <button
@@ -926,7 +1571,10 @@
                 >
                   ${esc(part.quantity)}x ${esc(part.part_name)}
                 </button>
-                <span class="part-price tabular">${esc(unitText)} ${statusPill}</span>
+                <div class="part-actions">
+                  <span class="part-price tabular">${esc(unitText)} ${statusPill}</span>
+                  ${copyBtn}
+                </div>
               </li>
             `;
           })
@@ -943,6 +1591,650 @@
     }
 
     els.arbitrageTbody.innerHTML = rowsHtml.join("");
+  }
+
+  // P1.3 Trade CSV / JSON Exports
+  async function exportTrades(kind, format) {
+    try {
+      if (state.staticMode) {
+        const rows = kind === "arbitrage" ? state.arbitrage : state.spreads;
+        const content =
+          format === "csv"
+            ? kind === "arbitrage"
+              ? staticArbitrageToCsv(rows)
+              : staticSpreadsToCsv(rows)
+            : JSON.stringify(rows, null, 2);
+        const mime = format === "csv" ? "text/csv;charset=utf-8" : "application/json";
+        const savedPath = await downloadBlob(
+          new Blob([content], { type: mime }),
+          `wfm-${kind}.${format}`
+        );
+        setStatus(
+          savedPath
+            ? `Saved wfm-${kind}.${format} to ${savedPath}`
+            : `Exported ${rows.length} ${kind} rows (${format.toUpperCase()}).`,
+          "success"
+        );
+        return;
+      }
+
+      const qs = new URLSearchParams({ kind, format, limit: "200" });
+      if (kind === "spreads") {
+        qs.set("status", els.spreadStatus.value);
+        qs.set("qty", els.spreadQty.value || "1");
+        qs.set("min_profit", els.spreadMinProfit.value || "0");
+        qs.set("min_roi", els.spreadMinRoi.value || "0");
+        qs.set("min_orders", els.spreadMinOrders.value || "1");
+        if (els.spreadTag.value) qs.set("tag", els.spreadTag.value);
+        if (els.spreadQuery.value.trim()) qs.set("q", els.spreadQuery.value.trim());
+        qs.set("watchlist_only", els.spreadWatchlistOnly.checked ? "true" : "false");
+        qs.set("sort", els.spreadSort.value);
+      } else {
+        qs.set("status", els.arbStatus.value);
+        qs.set("min_profit", els.arbMinProfit.value || "0");
+        qs.set("min_roi", els.arbMinRoi.value || "0");
+        qs.set("include_incomplete", els.arbIncludeIncomplete.checked ? "true" : "false");
+        if (els.arbQuery.value.trim()) qs.set("q", els.arbQuery.value.trim());
+        qs.set("watchlist_only", els.arbWatchlistOnly.checked ? "true" : "false");
+        qs.set("sort", els.arbSort.value);
+      }
+
+      const res = await fetch(apiUrl(`./api/export/trades?${qs}`));
+      if (!res.ok) {
+        const txt = await res.text();
+        let msg = `Export failed (HTTP ${res.status})`;
+        try {
+          msg = JSON.parse(txt).error || msg;
+        } catch {
+          if (txt) msg = txt;
+        }
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const savedPath = await downloadBlob(blob, `wfm-${kind}.${format}`);
+      setStatus(
+        savedPath
+          ? `Saved wfm-${kind}.${format} to ${savedPath}`
+          : `Exported ${kind} snapshot (${format.toUpperCase()}).`,
+        "success"
+      );
+    } catch (err) {
+      setStatus(`Export failed: ${err.message}`, "error");
+    }
+  }
+
+  // P2.1 Valuations View
+  function syncValuationFields() {
+    const isRank = els.valKind.value === "rank_upgrades";
+    els.valRarityField.hidden = !isRank;
+    els.valMinProfitField.hidden = !isRank;
+    els.valEndoCostField.hidden = !isRank;
+    els.valWatchlistWrap.hidden = !isRank;
+  }
+
+  async function loadValuations() {
+    syncValuationFields();
+    const kind = els.valKind.value || "ducats";
+    const status = els.valStatus.value || "ingame";
+    const q = els.valQuery.value.trim().toLowerCase();
+
+    try {
+      let rows = [];
+      if (state.staticMode) {
+        const scopeData = state.staticTrades?.[status] || {};
+        if (kind === "ducats") rows = Array.isArray(scopeData.ducats) ? scopeData.ducats : [];
+        else if (kind === "endo") rows = Array.isArray(scopeData.endo) ? scopeData.endo : [];
+        else if (kind === "relics") rows = Array.isArray(scopeData.relics) ? scopeData.relics : [];
+        else if (kind === "rank_upgrades") {
+          const endoCost = Math.max(0, Number(els.valEndoCost.value || 0));
+          const minProfit = Number(els.valMinProfit.value || 0);
+          const rarity = els.valRarity.value;
+          const wlOnly = els.valWatchlistOnly.checked;
+          const base = Array.isArray(scopeData.rank_upgrades) ? scopeData.rank_upgrades : [];
+          rows = base
+            .map((r) => {
+              const netMargin =
+                Number(r.gross_margin_plat) - (Number(r.endo_cost || 0) / 1000) * endoCost;
+              return { ...r, net_margin_plat: netMargin };
+            })
+            .filter((r) => {
+              if (wlOnly && !state.watchlistMap.has(r.url_name)) return false;
+              if (rarity && r.rarity !== rarity) return false;
+              if (r.net_margin_plat < minProfit) return false;
+              return true;
+            });
+        }
+        if (q) {
+          rows = rows.filter(
+            (r) =>
+              String(r.item_name || "").toLowerCase().includes(q) ||
+              String(r.url_name || "").toLowerCase().includes(q)
+          );
+        }
+      } else {
+        if (kind === "rank_upgrades") {
+          const qs = new URLSearchParams({
+            status,
+            min_profit: els.valMinProfit.value || "0",
+            endo_plat_per_1k: els.valEndoCost.value || "0",
+            rarity: els.valRarity.value,
+            q: els.valQuery.value.trim(),
+            watchlist_only: els.valWatchlistOnly.checked ? "true" : "false",
+            limit: "50",
+          });
+          const data = await apiJson(apiUrl(`./api/trades/rank-upgrades?${qs}`));
+          rows = Array.isArray(data.opportunities) ? data.opportunities : [];
+        } else {
+          const qs = new URLSearchParams({ status, limit: "50" });
+          const data = await apiJson(apiUrl(`./api/analytics/${kind}?${qs}`));
+          rows = Array.isArray(data.entries) ? data.entries : [];
+          if (!state.analyticsCache[status]) {
+            state.analyticsCache[status] = { ducats: null, endo: null, relics: null };
+          }
+          if (kind === "ducats" || kind === "endo" || kind === "relics") {
+            state.analyticsCache[status][kind] = rows;
+          }
+          if (q) {
+            rows = rows.filter(
+              (r) =>
+                String(r.item_name || "").toLowerCase().includes(q) ||
+                String(r.url_name || "").toLowerCase().includes(q)
+            );
+          }
+        }
+      }
+
+      state.valuations = rows;
+      els.tabCountValuations.textContent = String(rows.length);
+      els.valuationsSummary.textContent = `${rows.length} entries (${status})`;
+      renderValuations(kind);
+    } catch (err) {
+      setStatus(`Failed to load valuations: ${err.message}`, "error");
+    }
+  }
+
+  function renderValuations(kind) {
+    const rows = state.valuations;
+    const hasRows = rows.length > 0;
+    els.valuationsEmpty.hidden = hasRows;
+    els.valuationsTableWrap.hidden = !hasRows;
+
+    if (!hasRows) {
+      els.valuationsThead.innerHTML = "";
+      els.valuationsTbody.innerHTML = "";
+      return;
+    }
+
+    if (kind === "ducats") {
+      els.valuationsThead.innerHTML = `
+        <tr>
+          <th scope="col">Prime Part</th>
+          <th scope="col" class="num">Ducats</th>
+          <th scope="col" class="num">Best Ask</th>
+          <th scope="col" class="num">Ducats / Plat</th>
+          <th scope="col" class="num">Plat / 100d</th>
+          <th scope="col" class="num">Sell Depth</th>
+        </tr>
+      `;
+      els.valuationsTbody.innerHTML = rows
+        .map(
+          (r) => `
+          <tr class="trade-row" tabindex="0" data-val-inspect="true" data-url="${esc(r.url_name)}" data-name="${esc(r.item_name)}">
+            <td>
+              <div class="item-cell">
+                <div class="item-name-line"><button type="button" class="item-title-btn">${esc(r.item_name)}</button></div>
+                <span class="item-slug-line">${esc(r.url_name)}</span>
+              </div>
+            </td>
+            <td class="num tabular">${esc(r.ducats)}</td>
+            <td class="num tabular">${esc(fmtPlat(r.best_sell_plat))}</td>
+            <td class="num tabular val-profit">${esc(fmtNum(r.ducats_per_plat, 1))}</td>
+            <td class="num tabular">${esc(fmtNum(r.plat_per_100_ducats, 1))}p</td>
+            <td class="num tabular">${esc(r.sell_order_count)} (${esc(r.sell_quantity)}u)</td>
+          </tr>
+        `
+        )
+        .join("");
+    } else if (kind === "endo") {
+      els.valuationsThead.innerHTML = `
+        <tr>
+          <th scope="col">Ayatan Sculpture</th>
+          <th scope="col" class="num">Endo Yield</th>
+          <th scope="col" class="num">Best Ask</th>
+          <th scope="col" class="num">Endo / Plat</th>
+          <th scope="col" class="num">Plat / 1k Endo</th>
+          <th scope="col" class="num">Sell Depth</th>
+        </tr>
+      `;
+      els.valuationsTbody.innerHTML = rows
+        .map(
+          (r) => `
+          <tr
+            class="trade-row"
+            tabindex="0"
+            data-val-inspect="true"
+            data-url="${esc(r.url_name)}"
+            data-name="${esc(r.item_name)}"
+            data-amber="${esc(r.amber_stars)}"
+            data-cyan="${esc(r.cyan_stars)}"
+            data-variant="${esc(r.variant_label)}"
+          >
+            <td>
+              <div class="item-cell">
+                <div class="item-name-line">
+                  <button type="button" class="item-title-btn">${esc(r.item_name)}</button>
+                  <span class="badge badge-accent">${esc(r.variant_label)}</span>
+                </div>
+                <span class="item-slug-line">${esc(r.url_name)}</span>
+              </div>
+            </td>
+            <td class="num tabular">${esc(fmtInt(r.endo_yield))}</td>
+            <td class="num tabular">${esc(fmtPlat(r.best_sell_plat))}</td>
+            <td class="num tabular val-profit">${esc(fmtNum(r.endo_per_plat, 1))}</td>
+            <td class="num tabular">${esc(fmtNum(r.plat_per_1k_endo, 1))}p</td>
+            <td class="num tabular">${esc(r.sell_order_count)} (${esc(r.sell_quantity)}u)</td>
+          </tr>
+        `
+        )
+        .join("");
+    } else if (kind === "relics") {
+      els.valuationsThead.innerHTML = `
+        <tr>
+          <th scope="col">Void Relic</th>
+          <th scope="col" class="num">Intact Ask</th>
+          <th scope="col" class="num">Radiant Ask</th>
+          <th scope="col" class="num">Refine Spread</th>
+          <th scope="col" class="num">Instant Spread</th>
+          <th scope="col" class="num">Plat / 100 Traces</th>
+          <th scope="col" class="num">Depth (I/R)</th>
+        </tr>
+      `;
+      els.valuationsTbody.innerHTML = rows
+        .map((r) => {
+          const spCls = r.refinement_spread_plat > 0 ? "val-profit" : r.refinement_spread_plat < 0 ? "val-loss" : "";
+          const instCls =
+            r.instant_refinement_spread_plat > 0
+              ? "val-profit"
+              : r.instant_refinement_spread_plat < 0
+              ? "val-loss"
+              : "val-muted";
+          return `
+            <tr class="trade-row" tabindex="0" data-val-inspect="true" data-url="${esc(r.url_name)}" data-name="${esc(r.item_name)}">
+              <td>
+                <div class="item-cell">
+                  <div class="item-name-line"><button type="button" class="item-title-btn">${esc(r.item_name)}</button></div>
+                  <span class="item-slug-line">${esc(r.url_name)}</span>
+                </div>
+              </td>
+              <td class="num tabular">${esc(fmtPlat(r.intact_best_sell))}</td>
+              <td class="num tabular">${esc(fmtPlat(r.radiant_best_sell))}</td>
+              <td class="num tabular ${spCls}">${esc(fmtSignedPlat(r.refinement_spread_plat))}</td>
+              <td class="num tabular ${instCls}">${esc(fmtSignedPlat(r.instant_refinement_spread_plat))}</td>
+              <td class="num tabular">${esc(fmtNum(r.plat_per_100_traces, 1))}p</td>
+              <td class="num tabular">${esc(r.intact_sell_count)} / ${esc(r.radiant_sell_count)}</td>
+            </tr>
+          `;
+        })
+        .join("");
+    } else {
+      els.valuationsThead.innerHTML = `
+        <tr>
+          <th scope="col">Mod &amp; Rarity</th>
+          <th scope="col" class="num">R0 Ask</th>
+          <th scope="col" class="num">Max Ask</th>
+          <th scope="col" class="num">Gross</th>
+          <th scope="col" class="num">Endo / Credits</th>
+          <th scope="col" class="num">Net Margin</th>
+          <th scope="col" class="num">Plat / 1k Endo</th>
+        </tr>
+      `;
+      els.valuationsTbody.innerHTML = rows
+        .map((r) => {
+          const netCls = r.net_margin_plat > 0 ? "val-profit" : r.net_margin_plat < 0 ? "val-loss" : "";
+          return `
+            <tr
+              class="trade-row"
+              tabindex="0"
+              data-val-inspect="true"
+              data-url="${esc(r.url_name)}"
+              data-name="${esc(r.item_name)}"
+              data-rank="${esc(r.max_rank)}"
+              data-variant="Rank ${esc(r.max_rank)}"
+            >
+              <td>
+                <div class="item-cell">
+                  <div class="item-name-line">
+                    <button type="button" class="item-title-btn">${esc(r.item_name)}</button>
+                    <span class="badge badge-accent">${esc(capitalizeWord(r.rarity))} · R${esc(r.max_rank)}</span>
+                  </div>
+                  <span class="item-slug-line">${esc(r.url_name)}</span>
+                </div>
+              </td>
+              <td class="num tabular">${esc(fmtPlat(r.rank_0_buy))}</td>
+              <td class="num tabular">${esc(fmtPlat(r.rank_max_sell))}</td>
+              <td class="num tabular">${esc(fmtSignedPlat(r.gross_margin_plat))}</td>
+              <td class="num tabular">${esc(fmtInt(r.endo_cost))}<span class="sub-cell-note tabular">${esc(fmtInt(r.credit_cost))} cr</span></td>
+              <td class="num tabular ${netCls}">${esc(fmtNum(r.net_margin_plat, 1))}p</td>
+              <td class="num tabular val-profit">${esc(fmtNum(r.plat_per_1k_endo, 2))}p</td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  // P1.2 Presets
+  function readScannerFormRequest() {
+    const mode = els.scanMode.value;
+    const urlNames = els.scanItemsInput.value
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return {
+      mode,
+      url_names: mode === "items" ? urlNames : [],
+      tag: mode === "category" && els.scanTag.value ? els.scanTag.value : null,
+      sets_only: mode === "category" ? els.scanSetsOnly.checked : false,
+      query: mode === "category" && els.scanQuery.value.trim() ? els.scanQuery.value.trim() : null,
+      limit: Math.min(50, Math.max(1, Number(els.scanLimit.value || 15))),
+      max_targets: Math.min(100, Math.max(1, Number(els.scanMaxTargets.value || 50))),
+      include_set_parts: els.scanIncludeParts.checked,
+      include_stats: els.scanIncludeStats.checked,
+      ttl_seconds: Math.max(0, Number(els.scanTtl.value || 300)),
+      force_refresh: els.scanForceRefresh.checked,
+    };
+  }
+
+  function applyRequestToScanForm(req) {
+    if (!req) return;
+    els.scanMode.value = req.mode || "category";
+    els.scanTag.value = req.tag || "";
+    els.scanQuery.value = req.query || "";
+    els.scanItemsInput.value = Array.isArray(req.url_names) ? req.url_names.join(", ") : "";
+    els.scanLimit.value = String(req.limit ?? 15);
+    els.scanMaxTargets.value = String(req.max_targets ?? 50);
+    els.scanTtl.value = String(req.ttl_seconds ?? 300);
+    els.scanSetsOnly.checked = Boolean(req.sets_only);
+    els.scanIncludeParts.checked = req.include_set_parts !== false;
+    els.scanIncludeStats.checked = Boolean(req.include_stats);
+    els.scanForceRefresh.checked = Boolean(req.force_refresh);
+    syncScanModeFields();
+  }
+
+  async function loadPresets() {
+    try {
+      if (state.staticMode) {
+        const stored = readJsonStorage(STATIC_PRESETS_KEY, []);
+        state.presets = Array.isArray(stored) ? stored : [];
+      } else {
+        const list = await apiJson(apiUrl("./api/presets"));
+        state.presets = Array.isArray(list) ? list : [];
+      }
+      renderPresets();
+    } catch (err) {
+      setStatus(`Could not load presets: ${err.message}`, "error");
+    }
+  }
+
+  function renderPresets() {
+    if (!state.presets.length) {
+      els.presetPills.innerHTML = `<span class="meta-text">No saved presets yet.</span>`;
+      return;
+    }
+    els.presetPills.innerHTML = state.presets
+      .map(
+        (p) => `
+        <span class="preset-pill-group">
+          <button type="button" class="preset-pill-btn" data-run-preset-id="${esc(p.id)}">${esc(p.name)}</button>
+          <button type="button" class="preset-pill-del" data-del-preset-id="${esc(p.id)}" aria-label="Delete preset ${esc(p.name)}">×</button>
+        </span>
+      `
+      )
+      .join("");
+  }
+
+  async function saveCurrentPreset() {
+    const name = els.presetNameInput.value.trim();
+    if (!name) {
+      setStatus("Enter a preset name before saving.", "error");
+      els.presetNameInput.focus();
+      return;
+    }
+    const request = readScannerFormRequest();
+    try {
+      if (state.staticMode) {
+        const list = readJsonStorage(STATIC_PRESETS_KEY, []);
+        const next = Array.isArray(list) ? [...list] : [];
+        const existingIdx = next.findIndex((p) => p.name === name);
+        const entry = {
+          id: existingIdx >= 0 ? next[existingIdx].id : Date.now(),
+          name,
+          request,
+          created_at: Math.floor(Date.now() / 1000),
+        };
+        if (existingIdx >= 0) next[existingIdx] = entry;
+        else next.unshift(entry);
+        writeJsonStorage(STATIC_PRESETS_KEY, next);
+        state.presets = next;
+        renderPresets();
+      } else {
+        await apiJson(apiUrl("./api/presets"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, request }),
+        });
+        await loadPresets();
+      }
+      els.presetNameInput.value = "";
+      setStatus(`Saved scan preset "${name}".`, "success");
+    } catch (err) {
+      setStatus(`Could not save preset: ${err.message}`, "error");
+    }
+  }
+
+  async function deletePreset(id) {
+    try {
+      if (state.staticMode) {
+        const next = state.presets.filter((p) => String(p.id) !== String(id));
+        writeJsonStorage(STATIC_PRESETS_KEY, next);
+        state.presets = next;
+        renderPresets();
+      } else {
+        await apiJson(apiUrl(`./api/presets/${encodeURIComponent(id)}`), { method: "DELETE" });
+        await loadPresets();
+      }
+      setStatus("Deleted scan preset.", "normal");
+    } catch (err) {
+      setStatus(`Could not delete preset: ${err.message}`, "error");
+    }
+  }
+
+  // P1.2 Realized Trade Log
+  function computeStaticPortfolioSummary(trades) {
+    let totalUnits = 0;
+    let totalCost = 0;
+    let totalRev = 0;
+    let totalProfit = 0;
+    let wins = 0;
+    for (const t of trades) {
+      const qty = Number(t.quantity || 1);
+      const buy = Number(t.buy_plat || 0);
+      const sell = Number(t.sell_plat || 0);
+      const profit = (sell - buy) * qty;
+      totalUnits += qty;
+      totalCost += buy * qty;
+      totalRev += sell * qty;
+      totalProfit += profit;
+      if (profit > 0) wins += 1;
+    }
+    return {
+      total_trades: trades.length,
+      total_units: totalUnits,
+      total_cost_plat: totalCost,
+      total_revenue_plat: totalRev,
+      total_profit_plat: totalProfit,
+      avg_roi_pct: totalCost > 0 ? (totalProfit / totalCost) * 100 : 0,
+      win_rate_pct: trades.length > 0 ? (wins / trades.length) * 100 : 0,
+    };
+  }
+
+  async function loadTradeLog() {
+    try {
+      if (state.staticMode) {
+        const trades = readJsonStorage(STATIC_TRADE_LOG_KEY, []);
+        const list = Array.isArray(trades) ? trades : [];
+        state.tradeLog = {
+          trades: list,
+          summary: computeStaticPortfolioSummary(list),
+        };
+      } else {
+        const data = await apiJson(apiUrl("./api/portfolio/trades"));
+        state.tradeLog = {
+          trades: Array.isArray(data.trades) ? data.trades : [],
+          summary: data.summary || state.tradeLog.summary,
+        };
+      }
+      renderTradeLog();
+    } catch (err) {
+      setStatus(`Failed to load trade log: ${err.message}`, "error");
+    }
+  }
+
+  function renderTradeLog() {
+    const s = state.tradeLog.summary || {};
+    const trades = state.tradeLog.trades || [];
+    els.tabCountTrades.textContent = String(s.total_trades ?? trades.length);
+
+    els.tradeSumProfit.textContent = fmtSignedPlat(s.total_profit_plat ?? 0);
+    els.tradeSumProfit.className = `tabular ${
+      (s.total_profit_plat ?? 0) > 0 ? "val-profit" : (s.total_profit_plat ?? 0) < 0 ? "val-loss" : ""
+    }`;
+    els.tradeSumRoi.textContent = fmtPct(s.avg_roi_pct ?? 0);
+    els.tradeSumWinrate.textContent = fmtPct(s.win_rate_pct ?? 0);
+    els.tradeSumCount.textContent = String(s.total_trades ?? trades.length);
+
+    const hasRows = trades.length > 0;
+    els.tradesEmpty.hidden = hasRows;
+    els.tradesTableWrap.hidden = !hasRows;
+    if (!hasRows) {
+      els.tradeLogTbody.innerHTML = "";
+      return;
+    }
+
+    els.tradeLogTbody.innerHTML = trades
+      .map((t) => {
+        const name = t.item_name || t.url_name;
+        const variantBadge = t.variant_label
+          ? `<span class="badge badge-accent">${esc(t.variant_label)}</span>`
+          : "";
+        const profitCls = t.profit_plat > 0 ? "val-profit" : t.profit_plat < 0 ? "val-loss" : "val-muted";
+        return `
+          <tr>
+            <td>
+              <div class="item-cell">
+                <div class="item-name-line">
+                  <strong>${esc(name)}</strong>
+                  ${variantBadge}
+                </div>
+                <span class="item-slug-line">${esc(t.url_name)}${t.notes ? ` · ${esc(t.notes)}` : ""}</span>
+              </div>
+            </td>
+            <td><span class="badge">${esc(capitalizeWord(t.strategy || "spread"))}</span></td>
+            <td class="num tabular">${esc(fmtPlat(t.buy_plat))}</td>
+            <td class="num tabular">${esc(fmtPlat(t.sell_plat))}</td>
+            <td class="num tabular">${esc(t.quantity)}</td>
+            <td class="num tabular ${profitCls}">${esc(fmtSignedPlat(t.profit_plat))}</td>
+            <td class="num tabular ${profitCls}">${esc(fmtPct(t.roi_pct))}</td>
+            <td class="tabular">${esc(fmtTimeAgo(t.closed_at))}</td>
+            <td class="col-action">
+              <button type="button" class="btn btn-ghost btn-sm" data-del-trade-id="${esc(t.id)}">Delete</button>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  async function submitTradeLog(e) {
+    e.preventDefault();
+    const urlName = els.tradeUrlName.value.trim();
+    const variantLabel = els.tradeVariantLabel.value.trim() || null;
+    const strategy = els.tradeStrategy.value || "spread";
+    const buyPlat = Number(els.tradeBuyPlat.value);
+    const sellPlat = Number(els.tradeSellPlat.value);
+    const quantity = Math.max(1, Math.round(Number(els.tradeQuantity.value || 1)));
+    const notes = els.tradeNotes.value.trim() || null;
+
+    if (!urlName) {
+      setStatus("Item slug is required.", "error");
+      els.tradeUrlName.focus();
+      return;
+    }
+    if (Number.isNaN(buyPlat) || buyPlat < 0 || Number.isNaN(sellPlat) || sellPlat < 0 || quantity <= 0) {
+      setStatus("Enter valid non-negative platinum prices and quantity >= 1.", "error");
+      return;
+    }
+
+    try {
+      if (state.staticMode) {
+        const profitPlat = (sellPlat - buyPlat) * quantity;
+        const roiPct = buyPlat > 0 ? ((sellPlat - buyPlat) / buyPlat) * 100 : 0;
+        const cat = Array.isArray(state.staticCatalog)
+          ? state.staticCatalog.find((c) => c.url_name === urlName)
+          : null;
+        const entry = {
+          id: Date.now(),
+          url_name: urlName,
+          item_name: cat?.item_name || state.watchlistMap.get(urlName)?.item_name || null,
+          variant_label: variantLabel,
+          strategy,
+          buy_plat: buyPlat,
+          sell_plat: sellPlat,
+          quantity,
+          profit_plat: profitPlat,
+          roi_pct: roiPct,
+          notes,
+          closed_at: Math.floor(Date.now() / 1000),
+        };
+        const existing = readJsonStorage(STATIC_TRADE_LOG_KEY, []);
+        const next = Array.isArray(existing) ? [entry, ...existing] : [entry];
+        writeJsonStorage(STATIC_TRADE_LOG_KEY, next);
+      } else {
+        await apiJson(apiUrl("./api/portfolio/trades"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url_name: urlName,
+            variant_label: variantLabel,
+            strategy,
+            buy_plat: Math.round(buyPlat),
+            sell_plat: Math.round(sellPlat),
+            quantity,
+            notes,
+          }),
+        });
+      }
+      els.tradeNotes.value = "";
+      await loadTradeLog();
+      setStatus(`Logged trade for ${urlName}.`, "success");
+    } catch (err) {
+      setStatus(`Failed to log trade: ${err.message}`, "error");
+    }
+  }
+
+  async function deleteTradeLog(id) {
+    try {
+      if (state.staticMode) {
+        const next = (state.tradeLog.trades || []).filter((t) => String(t.id) !== String(id));
+        writeJsonStorage(STATIC_TRADE_LOG_KEY, next);
+      } else {
+        await apiJson(apiUrl(`./api/portfolio/trades/${encodeURIComponent(id)}`), { method: "DELETE" });
+      }
+      await loadTradeLog();
+      setStatus("Deleted trade entry.", "normal");
+    } catch (err) {
+      setStatus(`Failed to delete trade: ${err.message}`, "error");
+    }
   }
 
   // Catalog Search & On-Demand Scanner
@@ -998,7 +2290,14 @@
           })
           .slice(0, 25);
       } else {
-        items = await apiJson(`./api/items?${qs}`);
+        items = await apiJson(apiUrl(`./api/items?${qs}`));
+        if (Array.isArray(items)) {
+          for (const item of items) {
+            if (item && item.url_name) {
+              state.catalogTagsMap.set(item.url_name, Array.isArray(item.tags) ? item.tags : []);
+            }
+          }
+        }
       }
       els.catalogResultsWrap.hidden = false;
       if (!Array.isArray(items) || items.length === 0) {
@@ -1087,15 +2386,24 @@
     setStatus("Running polite on-demand scan against warframe.market...");
 
     try {
-      const report = await apiJson("./api/scan", {
+      const report = await apiJson(apiUrl("./api/scan"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      state.analyticsCache = {
+        ingame: { ducats: null, endo: null, relics: null },
+        online: { ducats: null, endo: null, relics: null },
+        all: { ducats: null, endo: null, relics: null },
+      };
       renderScanReport(report);
       await loadWatchlist();
       await loadSpreads();
       await loadArbitrage();
+      if (state.activeTab === "valuations") await loadValuations();
+      if (state.inspector.open && state.inspector.urlName) {
+        ensureInspectorAnalyticsCache(state.inspector.status || "ingame", state.inspector.urlName);
+      }
 
       if (report.aborted_rate_limited) {
         setStatus("Scan paused early due to warframe.market HTTP 429 rate limit.", "error");
@@ -1107,11 +2415,15 @@
       }
       return report;
     } catch (err) {
-      if (err.status === 409) {
-        setStatus("Another scan is already running. Wait for it to finish before starting a new batch.", "error");
-      } else {
-        setStatus(`Scan failed: ${err.message}`, "error");
-      }
+      const msg =
+        err.status === 409
+          ? "Another scan is already running. Wait for it to finish before starting a new batch."
+          : err.message;
+      setStatus(err.code === "local_rate_limited" ? msg : `Scan failed: ${msg}`, "error");
+      els.scanReport.hidden = false;
+      els.reportAlert.hidden = false;
+      els.reportAlert.classList.add("is-danger");
+      els.reportAlert.textContent = msg;
       return null;
     } finally {
       state.scanBusy = false;
@@ -1186,7 +2498,8 @@
   async function quickScanPrimeSample() {
     setStatus("Checking catalog and scanning 10 Prime sets...");
     if (state.health.catalog_count === 0) {
-      await refreshCatalog();
+      const ok = await refreshCatalog();
+      if (!ok) return;
     }
     const report = await executeScan({
       mode: "category",
@@ -1201,6 +2514,309 @@
     });
     if (report && state.activeTab === "scanner") {
       renderScanReport(report);
+    }
+  }
+
+  // P3.1 Catalysts & Overdue Risk Engine
+  async function loadCatalysts() {
+    try {
+      const data = state.staticMode
+        ? await apiJson("./snapshot/catalysts.json")
+        : await apiJson(apiUrl("./api/catalysts"));
+      state.catalysts = {
+        occurrences: Array.isArray(data.occurrences) ? data.occurrences : [],
+        statuses: Array.isArray(data.statuses) ? data.statuses : [],
+      };
+      renderCatalysts();
+    } catch {
+      // Static snapshots built before P3.1 may omit catalysts.json; keep empty gracefully.
+      state.catalysts = { occurrences: [], statuses: [] };
+      renderCatalysts();
+    }
+  }
+
+  function renderCatalysts() {
+    const statuses = state.catalysts.statuses || [];
+    const occurrences = state.catalysts.occurrences || [];
+    const overdueCount = statuses.filter(
+      (s) => s.phase === "overdue" || s.phase === "approaching"
+    ).length;
+
+    els.catalystsSummaryBadge.textContent = overdueCount > 0
+      ? `${overdueCount} overdue/approaching · ${statuses.length} tracked`
+      : `${statuses.length} tracked`;
+
+    if (statuses.length === 0) {
+      els.catalystsStatusTbody.innerHTML = `<tr><td colspan="6" class="val-muted">No catalyst history available.</td></tr>`;
+    } else {
+      els.catalystsStatusTbody.innerHTML = statuses
+        .map((s) => {
+          let phaseCls = "badge";
+          let phaseLabel = "Unknown";
+          if (s.phase === "overdue") {
+            phaseCls = "badge badge-warning";
+            phaseLabel = "Overdue";
+          } else if (s.phase === "approaching") {
+            phaseCls = "badge badge-warning";
+            phaseLabel = "Approaching";
+          } else if (s.phase === "mid_cycle") {
+            phaseCls = "badge";
+            phaseLabel = "Mid-Cycle";
+          } else if (s.phase === "post_event_trough") {
+            phaseCls = "badge badge-profit";
+            phaseLabel = "Post-Event Trough";
+          }
+          const matText =
+            s.cycle_maturity !== null && s.cycle_maturity !== undefined
+              ? `${Number(s.cycle_maturity).toFixed(2)}x`
+              : "n/a";
+          const medText =
+            s.median_interval_days !== null && s.median_interval_days !== undefined
+              ? `${s.median_interval_days}d`
+              : "n/a";
+          return `
+            <tr>
+              <td>
+                <div class="item-cell">
+                  <strong>${esc(s.title)}</strong>
+                  <span class="item-slug-line">${esc(s.catalyst_key)}</span>
+                </div>
+              </td>
+              <td>${esc(capitalizeWord(String(s.category || "").replace(/_/g, " ")))}</td>
+              <td class="num tabular">${esc(s.days_since_last)}d</td>
+              <td class="num tabular">${esc(medText)}</td>
+              <td class="num tabular">${esc(matText)}</td>
+              <td><span class="${phaseCls}">${esc(phaseLabel)}</span></td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+
+    const manualRows = occurrences.filter((o) => o.source === "manual");
+    els.catalystsManualWrap.hidden = manualRows.length === 0;
+    els.catalystsManualList.innerHTML = manualRows
+      .map(
+        (o) => `
+        <li>
+          <div class="catalog-item-meta">
+            <strong>${esc(o.title)}</strong>
+            <code class="slug-code">${esc(o.catalyst_key)}</code>
+            <span class="meta-text tabular">${esc(o.started_at.slice(0, 10))}${
+              o.ended_at ? ` to ${esc(o.ended_at.slice(0, 10))}` : ""
+            }</span>
+          </div>
+          <div class="catalog-item-actions">
+            ${
+              state.staticMode
+                ? ""
+                : `<button type="button" class="btn btn-ghost btn-sm" data-del-catalyst-id="${esc(o.id)}">Delete</button>`
+            }
+          </div>
+        </li>
+      `
+      )
+      .join("");
+  }
+
+  async function refreshCatalysts() {
+    if (state.staticMode) return;
+    els.syncCatalystsBtn.disabled = true;
+    els.catalystsStatus.textContent = "Syncing off-WFM worldstate & patch feeds...";
+    try {
+      const res = await apiJson(apiUrl("./api/catalysts/refresh"), { method: "POST" });
+      await loadCatalysts();
+      renderSpreads();
+      renderArbitrage();
+      const warnings = Array.isArray(res?.warnings) && res.warnings.length > 0
+        ? ` (${res.warnings.join("; ")})`
+        : "";
+      els.catalystsStatus.textContent = `Worldstate sync complete${warnings}.`;
+      setStatus(`Catalysts synced cleanly${warnings}.`, "success");
+    } catch (err) {
+      els.catalystsStatus.textContent = `Sync failed: ${err.message}`;
+      setStatus(`Catalyst sync failed: ${err.message}`, "error");
+    } finally {
+      els.syncCatalystsBtn.disabled = false;
+    }
+  }
+
+  async function submitCatalystForm(e) {
+    e.preventDefault();
+    if (state.staticMode) return;
+    const splitList = (val) =>
+      String(val || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+    const payload = {
+      catalyst_key: els.catKey.value.trim(),
+      title: els.catTitle.value.trim(),
+      category: els.catCategory.value,
+      started_at: els.catStartedAt.value.trim(),
+      ended_at: els.catEndedAt.value.trim() || null,
+      target_tags: splitList(els.catTags.value),
+      target_slugs: splitList(els.catSlugs.value),
+      notes: els.catNotes.value.trim() || null,
+    };
+
+    try {
+      await apiJson(apiUrl("./api/catalysts"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      els.catNotes.value = "";
+      await loadCatalysts();
+      renderSpreads();
+      renderArbitrage();
+      els.catalystsStatus.textContent = `Added manual catalyst occurrence for ${payload.title}.`;
+      setStatus(`Added manual catalyst: ${payload.title}.`, "success");
+    } catch (err) {
+      els.catalystsStatus.textContent = `Add failed: ${err.message}`;
+      setStatus(`Could not add catalyst: ${err.message}`, "error");
+    }
+  }
+
+  async function deleteCatalyst(id) {
+    if (state.staticMode) return;
+    try {
+      await apiJson(apiUrl(`./api/catalysts/${encodeURIComponent(id)}`), { method: "DELETE" });
+      await loadCatalysts();
+      renderSpreads();
+      renderArbitrage();
+      setStatus("Deleted manual catalyst occurrence.", "normal");
+    } catch (err) {
+      setStatus(`Could not delete catalyst: ${err.message}`, "error");
+    }
+  }
+
+  // P2.3 Opt-In Passive WebSocket Live-Book Stream via SSE
+  function updateLiveStreamUi(statusObj) {
+    const st = String(statusObj?.state || "stopped").toLowerCase();
+    state.stream.state = st;
+    const count = Number(
+      statusObj?.active_subscriptions ??
+        statusObj?.subscribed_count ??
+        (Array.isArray(statusObj?.subscriptions) ? statusObj.subscriptions.length : 0)
+    );
+    state.stream.activeSubscriptions = count;
+
+    els.liveStreamPill.classList.remove("is-connected", "is-connecting", "is-error");
+    if (st === "connected") {
+      els.liveStreamPill.classList.add("is-connected");
+      els.liveStreamStatus.textContent = `Live Stream: On (${count})`;
+      els.liveStreamBtnLabel.textContent = "Stop Stream";
+    } else if (st === "connecting") {
+      els.liveStreamPill.classList.add("is-connecting");
+      els.liveStreamStatus.textContent = "Live Stream: Connecting";
+      els.liveStreamBtnLabel.textContent = "Stop Stream";
+    } else {
+      els.liveStreamStatus.textContent = statusObj?.last_error
+        ? `Live Stream: ${statusObj.last_error}`
+        : "Live Stream: Off";
+      if (statusObj?.last_error) els.liveStreamPill.classList.add("is-error");
+      els.liveStreamBtnLabel.textContent = "Live Stream";
+    }
+  }
+
+  function closeStreamEventSource() {
+    if (state.stream.eventSource) {
+      state.stream.eventSource.close();
+      state.stream.eventSource = null;
+    }
+  }
+
+  function openStreamEventSource() {
+    if (state.staticMode) return;
+    closeStreamEventSource();
+    const es = new EventSource(apiUrl("./api/stream/events"));
+    state.stream.eventSource = es;
+
+    const handleDelta = (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (data?.status) updateLiveStreamUi(data.status);
+        const slug = data?.url_name || data?.slug;
+        if (state.inspector.open && slug && state.inspector.urlName === slug) {
+          loadInspectorOrders(false);
+        }
+        clearTimeout(state.stream.refreshTimer);
+        state.stream.refreshTimer = setTimeout(() => {
+          if (state.activeTab === "spreads") loadSpreads();
+          else if (state.activeTab === "arbitrage") loadArbitrage();
+          else if (state.activeTab === "valuations") loadValuations();
+        }, 350);
+      } catch {
+        // Ignore malformed SSE frame.
+      }
+    };
+
+    const handleStatus = (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        updateLiveStreamUi(data?.status || data);
+      } catch {
+        // Ignore malformed status frame.
+      }
+    };
+
+    es.addEventListener("order_delta", handleDelta);
+    es.addEventListener("status", handleStatus);
+    es.onmessage = handleDelta;
+    es.onerror = () => {
+      if (state.stream.state === "stopped") {
+        closeStreamEventSource();
+      }
+    };
+  }
+
+  async function syncStreamStatusOnInit() {
+    if (state.staticMode) return;
+    try {
+      const st = await apiJson(apiUrl("./api/stream/status"));
+      updateLiveStreamUi(st);
+      const s = String(st?.state || "stopped").toLowerCase();
+      if (s === "connected" || s === "connecting") {
+        openStreamEventSource();
+      }
+    } catch {
+      // Stream endpoint optional/unavailable; stay cleanly stopped.
+    }
+  }
+
+  async function toggleLiveStream() {
+    if (state.staticMode) return;
+    els.liveStreamBtn.disabled = true;
+    const active = state.stream.state === "connected" || state.stream.state === "connecting";
+    try {
+      if (active) {
+        const st = await apiJson(apiUrl("./api/stream/stop"), { method: "POST" });
+        closeStreamEventSource();
+        updateLiveStreamUi(st);
+        setStatus("Live WebSocket stream stopped.", "normal");
+      } else {
+        const targets = [];
+        if (state.inspector.open && state.inspector.urlName) targets.push(state.inspector.urlName);
+        for (const w of state.watchlist) {
+          if (!targets.includes(w.url_name)) targets.push(w.url_name);
+        }
+        const st = await apiJson(apiUrl("./api/stream/start"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(targets.length > 0 ? { url_names: targets } : {}),
+        });
+        updateLiveStreamUi(st);
+        openStreamEventSource();
+        setStatus("Live WebSocket book stream started.", "success");
+      }
+    } catch (err) {
+      els.liveStreamPill.classList.add("is-error");
+      els.liveStreamStatus.textContent = `Live Stream: ${err.message}`;
+      setStatus(`Live stream error: ${err.message}`, "error");
+    } finally {
+      els.liveStreamBtn.disabled = false;
     }
   }
 
@@ -1220,6 +2836,194 @@
     renderArbitrage();
   }
 
+  function inferModRarityClient(urlName, itemName, tags) {
+    const tagList = (Array.isArray(tags) ? tags : []).map((t) => String(t).toLowerCase());
+    if (tagList.some((t) => ["legendary", "primed", "umbral", "archon"].includes(t))) return "legendary";
+    if (tagList.some((t) => ["rare", "galvanized", "corrupted", "nightmare"].includes(t))) return "rare";
+    if (tagList.includes("uncommon")) return "uncommon";
+    if (tagList.includes("common")) return "common";
+    const name = String(itemName || urlName || "");
+    if (/^(primed|umbral|archon)\b/i.test(name)) return "legendary";
+    if (/^galvanized\b/i.test(name)) return "rare";
+    return "rare";
+  }
+
+  function isArcaneItem(urlName, tags) {
+    const tagList = (Array.isArray(tags) ? tags : []).map((t) => String(t).toLowerCase());
+    if (tagList.some((t) => t === "arcane_enhancement" || t === "arcane")) return true;
+    return String(urlName || "").toLowerCase().includes("arcane_");
+  }
+
+  function renderInspectorMetaBadges() {
+    const badges = [];
+    const { avg90d, trendDelta, recurrenceHints, urlName } = state.inspector;
+
+    if (avg90d !== null && avg90d !== undefined) {
+      badges.push(`<span class="badge tabular">90d Avg ${esc(fmtNum(avg90d, 1))}p</span>`);
+    }
+    if (trendDelta !== null && trendDelta !== undefined) {
+      const cls = Number(trendDelta) > 0 ? "badge badge-profit" : Number(trendDelta) < 0 ? "badge badge-loss" : "badge";
+      badges.push(`<span class="${cls} tabular">Trend Δ ${esc(fmtPct(trendDelta, true))}</span>`);
+    }
+
+    // Match recurrence hints (from row or from state.catalysts.statuses)
+    let hints = Array.isArray(recurrenceHints) ? recurrenceHints : [];
+    if (hints.length === 0 && state.catalysts.statuses.length > 0) {
+      const tags = getItemTags(urlName).map((t) => String(t).toLowerCase());
+      hints = state.catalysts.statuses.filter((s) => {
+        const slugMatch = Array.isArray(s.target_slugs) && s.target_slugs.includes(urlName);
+        const tagMatch =
+          Array.isArray(s.target_tags) &&
+          s.target_tags.some((t) => tags.includes(String(t).toLowerCase()));
+        return slugMatch || tagMatch;
+      });
+    }
+    if (hints.length > 0) {
+      badges.push(renderRecurrenceBadges(hints, 2));
+    }
+
+    // Valuation hints from static/cached scope if loaded
+    const scope = state.inspector.status || "ingame";
+    const scopeData = state.staticTrades?.[scope] || state.analyticsCache?.[scope];
+    if (scopeData) {
+      const ducat = (scopeData.ducats || []).find((d) => d.url_name === urlName);
+      if (ducat) {
+        badges.push(
+          `<span class="badge tabular">${esc(ducat.ducats)} Ducats · ${esc(fmtNum(ducat.ducats_per_plat, 1))} d/p</span>`
+        );
+      }
+      const ayatan = (scopeData.endo || []).find(
+        (e) =>
+          e.url_name === urlName &&
+          (state.inspector.amberStars === null || Number(e.amber_stars) === state.inspector.amberStars) &&
+          (state.inspector.cyanStars === null || Number(e.cyan_stars) === state.inspector.cyanStars)
+      );
+      if (ayatan) {
+        badges.push(
+          `<span class="badge tabular">${esc(fmtInt(ayatan.endo_yield))} Endo · ${esc(fmtNum(ayatan.endo_per_plat, 1))} e/p</span>`
+        );
+      }
+      const relic = (scopeData.relics || []).find((r) => r.url_name === urlName);
+      if (relic) {
+        badges.push(
+          `<span class="badge tabular">Refinement ${esc(fmtSignedPlat(relic.refinement_spread_plat))}</span>`
+        );
+      }
+    }
+
+    if (badges.length > 0) {
+      els.inspectorMetaBadges.hidden = false;
+      els.inspectorMetaBadges.innerHTML = badges.join("");
+    } else {
+      els.inspectorMetaBadges.hidden = true;
+      els.inspectorMetaBadges.innerHTML = "";
+    }
+  }
+
+  function updateInspectorRankCalculator() {
+    const urlName = state.inspector.urlName;
+    const orders = state.inspector.orders || [];
+    const tags = getItemTags(urlName);
+    const hasRankedOrders = orders.some((o) => Number(o.rank ?? -1) >= 0);
+    const distinctRanks = new Set(
+      orders.map((o) => Number(o.rank ?? -1)).filter((r) => r >= 0)
+    );
+    const isModEligible =
+      !isArcaneItem(urlName, tags) &&
+      state.inspector.subtype === null &&
+      state.inspector.amberStars === null &&
+      state.inspector.cyanStars === null &&
+      (state.inspector.rank >= 0 || distinctRanks.size > 1 || (hasRankedOrders && tags.includes("mod")));
+
+    els.inspectorRankCalcSection.hidden = !isModEligible;
+    if (!isModEligible) return;
+
+    const positiveRanks = Array.from(distinctRanks).filter((r) => r > 0);
+    const maxRank = positiveRanks.length > 0 ? Math.max(...positiveRanks) : 10;
+    els.calcRankPair.textContent = `R0 → R${maxRank}`;
+
+    const validSingle = orders.filter(
+      (o) => o.visible !== false && Number(o.platinum) > 0 && Number(o.quantity) > 0 && Number(o.per_trade || 1) <= 1
+    );
+    const r0Sells = validSingle
+      .filter((o) => o.order_type === "sell" && Number(o.rank) === 0)
+      .sort((a, b) => a.platinum - b.platinum);
+    const rMaxSells = validSingle
+      .filter((o) => o.order_type === "sell" && Number(o.rank) === maxRank)
+      .sort((a, b) => a.platinum - b.platinum);
+    const rMaxBuys = validSingle
+      .filter((o) => o.order_type === "buy" && Number(o.rank) === maxRank)
+      .sort((a, b) => b.platinum - a.platinum);
+
+    const rarity = els.calcModRarity.value || "rare";
+    const endoCostPer1k = Math.max(0, Number(els.calcEndoCost.value || 0));
+    const costTable = MOD_COSTS[rarity] || MOD_COSTS.rare;
+    const factor = (1 << Math.min(10, Math.max(0, maxRank))) - 1;
+    const endo = costTable.endoPerUnit * factor;
+    const credits = costTable.creditsPerUnit * factor;
+
+    els.calcEndo.textContent = fmtInt(endo);
+    els.calcCredits.textContent = fmtInt(credits);
+
+    if (r0Sells.length === 0 || rMaxSells.length === 0) {
+      els.calcPrices.textContent = "n/a";
+      els.calcNetMargin.textContent = "n/a";
+      els.calcNetMargin.className = "tabular";
+      els.calcPlatPerEndo.textContent = "n/a";
+      els.calcNote.textContent = `Need both Rank 0 and Rank ${maxRank} sell asks in loaded order book.`;
+      return;
+    }
+
+    const r0Buy = Number(r0Sells[0].platinum);
+    const rMaxSell = Number(rMaxSells[0].platinum);
+    const grossMargin = rMaxSell - r0Buy;
+    const netMargin = grossMargin - (endo / 1000) * endoCostPer1k;
+    const platPer1kEndo = endo > 0 ? grossMargin / (endo / 1000) : 0;
+
+    els.calcPrices.textContent = `${r0Buy}p → ${rMaxSell}p`;
+    els.calcNetMargin.textContent = `${fmtNum(netMargin, 1)}p`;
+    els.calcNetMargin.className = `tabular ${
+      netMargin > 0 ? "val-profit" : netMargin < 0 ? "val-loss" : ""
+    }`;
+    els.calcPlatPerEndo.textContent = `${fmtNum(platPer1kEndo, 2)}p`;
+
+    const instantText =
+      rMaxBuys.length > 0
+        ? `Instant R${maxRank} bid: ${rMaxBuys[0].platinum}p (gross ${fmtSignedPlat(
+            Number(rMaxBuys[0].platinum) - r0Buy
+          )}).`
+        : "No R-max instant buy bids cached.";
+    els.calcNote.textContent = `Gross ${fmtSignedPlat(grossMargin)} before Endo cost. ${instantText}`;
+  }
+
+  function ensureInspectorAnalyticsCache(scope, urlName) {
+    if (state.staticMode) return;
+    const normScope = scope || "ingame";
+    if (!state.analyticsCache[normScope]) {
+      state.analyticsCache[normScope] = { ducats: null, endo: null, relics: null };
+    }
+    const missingKinds = ["ducats", "endo", "relics"].filter(
+      (k) => !Array.isArray(state.analyticsCache[normScope][k])
+    );
+    if (missingKinds.length === 0) return;
+
+    Promise.all(
+      missingKinds.map(async (kind) => {
+        try {
+          const qs = new URLSearchParams({ status: normScope, limit: "200" });
+          const data = await apiJson(apiUrl(`./api/analytics/${kind}?${qs}`));
+          state.analyticsCache[normScope][kind] = Array.isArray(data.entries) ? data.entries : [];
+        } catch {
+          // Ignore optional analytics badge fetch errors.
+        }
+      })
+    ).then(() => {
+      if (state.inspector.open && state.inspector.urlName === urlName) {
+        renderInspectorMetaBadges();
+      }
+    });
+  }
+
   async function openInspector({
     urlName,
     itemName,
@@ -1228,18 +3032,43 @@
     amberStars = null,
     cyanStars = null,
     variantLabel = null,
+    avg90d = null,
+    vs90d = null,
+    trendDelta = null,
+    recurrenceHints = null,
     refreshOrders = false,
   }) {
+    const spreadMatch = state.spreads.find(
+      (s) =>
+        s.url_name === urlName &&
+        Number(s.rank ?? -1) === Number(rank ?? -1) &&
+        (s.subtype ?? null) === (subtype || null)
+    );
+    const arbMatch = state.arbitrage.find((a) => a.set_url_name === urlName);
+
     state.inspector.open = true;
     state.inspector.urlName = urlName;
     state.inspector.itemName = itemName || urlName;
     state.inspector.rank = Number(rank ?? -1);
     state.inspector.subtype = subtype || null;
-    state.inspector.amberStars = amberStars !== "" && amberStars !== null && amberStars !== undefined ? Number(amberStars) : null;
-    state.inspector.cyanStars = cyanStars !== "" && cyanStars !== null && cyanStars !== undefined ? Number(cyanStars) : null;
+    state.inspector.amberStars =
+      amberStars !== "" && amberStars !== null && amberStars !== undefined ? Number(amberStars) : null;
+    state.inspector.cyanStars =
+      cyanStars !== "" && cyanStars !== null && cyanStars !== undefined ? Number(cyanStars) : null;
     state.inspector.variantLabel = variantLabel || null;
+    state.inspector.avg90d = avg90d ?? spreadMatch?.avg_price_90d ?? null;
+    state.inspector.vs90d = vs90d ?? spreadMatch?.price_vs_90d_pct ?? null;
+    state.inspector.trendDelta = trendDelta ?? spreadMatch?.trend_delta_pct ?? null;
+    state.inspector.recurrenceHints =
+      recurrenceHints ?? spreadMatch?.recurrence_hints ?? arbMatch?.recurrence_hints ?? [];
     state.inspector.status =
-      state.activeTab === "arbitrage" ? els.arbStatus.value : els.spreadStatus.value;
+      state.activeTab === "arbitrage"
+        ? els.arbStatus.value
+        : state.activeTab === "valuations"
+        ? els.valStatus.value
+        : els.spreadStatus.value;
+
+    els.calcModRarity.value = inferModRarityClient(urlName, itemName, getItemTags(urlName));
 
     els.inspectorPanel.hidden = false;
     els.workspaceLayout.classList.add("has-inspector");
@@ -1252,14 +3081,13 @@
       els.inspectorVariant.hidden = true;
       els.inspectorVariant.textContent = "";
     }
+    renderInspectorMetaBadges();
+    ensureInspectorAnalyticsCache(state.inspector.status, urlName);
     updateInspectorPinButton();
     renderSpreads();
     renderArbitrage();
 
-    await Promise.all([
-      loadInspectorOrders(refreshOrders),
-      loadInspectorStats(false),
-    ]);
+    await Promise.all([loadInspectorOrders(refreshOrders), loadInspectorStats(false)]);
   }
 
   async function loadStaticItemBundle(urlName) {
@@ -1279,47 +3107,57 @@
     return order.user_status === "ingame";
   }
 
+  async function loadOrdersForSlug(urlName, scope, refresh = false) {
+    if (state.staticMode) {
+      const bundle = await loadStaticItemBundle(urlName);
+      return {
+        fetched_at: bundle.fetched_at ?? null,
+        orders: (Array.isArray(bundle.orders) ? bundle.orders : []).filter((o) =>
+          orderMatchesStatus(o, scope)
+        ),
+      };
+    }
+    const qs = new URLSearchParams({
+      status: scope || "ingame",
+      refresh: refresh ? "true" : "false",
+    });
+    return apiJson(apiUrl(`./api/orders/${encodeURIComponent(urlName)}?${qs}`));
+  }
+
   async function loadInspectorOrders(refresh = false) {
     if (!state.inspector.urlName) return;
     els.inspectorRefreshBtn.disabled = true;
 
     try {
       let data;
-      if (state.staticMode) {
-        try {
-          const bundle = await loadStaticItemBundle(state.inspector.urlName);
-          const scope = state.inspector.status || "ingame";
-          data = {
-            fetched_at: bundle.fetched_at ?? null,
-            orders: (Array.isArray(bundle.orders) ? bundle.orders : []).filter((o) =>
-              orderMatchesStatus(o, scope)
-            ),
-          };
-        } catch (err) {
-          if (err.status === 404) {
-            state.inspector.orders = [];
-            state.inspector.fetchedAt = null;
-            els.inspectorFetchedAt.textContent = "Not included in this static snapshot";
-            renderOrderBook();
-            return;
-          }
-          throw err;
+      try {
+        data = await loadOrdersForSlug(
+          state.inspector.urlName,
+          state.inspector.status || "ingame",
+          refresh
+        );
+      } catch (err) {
+        if (state.staticMode && err.status === 404) {
+          state.inspector.orders = [];
+          state.inspector.fetchedAt = null;
+          els.inspectorFetchedAt.textContent = "Not included in this static snapshot";
+          renderOrderBook();
+          updateInspectorRankCalculator();
+          return;
         }
-      } else {
-        const qs = new URLSearchParams({
-          status: state.inspector.status || "ingame",
-          refresh: refresh ? "true" : "false",
-        });
-        data = await apiJson(`./api/orders/${encodeURIComponent(state.inspector.urlName)}?${qs}`);
+        throw err;
       }
+
       state.inspector.orders = Array.isArray(data.orders) ? data.orders : [];
       state.inspector.fetchedAt = data.fetched_at ?? null;
       els.inspectorFetchedAt.textContent = state.inspector.fetchedAt
         ? `Snapshot ${fmtTimeAgo(state.inspector.fetchedAt)}`
         : "No cached order snapshot";
       renderOrderBook();
+      updateInspectorRankCalculator();
     } catch (err) {
       els.inspectorFetchedAt.textContent = `Order load error: ${err.message}`;
+      setStatus(`Order refresh failed: ${err.message}`, "error");
       els.inspectorBuysTbody.innerHTML = "";
       els.inspectorSellsTbody.innerHTML = "";
     } finally {
@@ -1372,9 +3210,9 @@
 
     els.inspectorBookMeta.textContent = `${buys.length} bids / ${sells.length} asks (${state.inspector.status})`;
 
-    const renderRows = (list, emptyLabel) => {
+    const renderRows = (list, side, emptyLabel) => {
       if (list.length === 0) {
-        return `<tr><td colspan="3" class="val-muted">${esc(emptyLabel)}</td></tr>`;
+        return `<tr><td colspan="4" class="val-muted">${esc(emptyLabel)}</td></tr>`;
       }
       return list
         .map((o) => {
@@ -1387,6 +3225,16 @@
           const statusShort =
             o.user_status === "ingame" ? "IG" : o.user_status === "online" ? "ON" : "OFF";
           const perTrade = o.per_trade > 1 ? ` (min ${o.per_trade})` : "";
+          const whisper = formatWhisper({
+            side,
+            ingameName: o.ingame_name,
+            itemName: state.inspector.itemName || state.inspector.urlName,
+            platinum: o.platinum,
+            rank: o.rank,
+            subtype: o.subtype,
+            amberStars: o.amber_stars,
+            cyanStars: o.cyan_stars,
+          });
           return `
             <tr>
               <td>
@@ -1397,14 +3245,17 @@
               </td>
               <td class="num tabular">${esc(o.quantity)}${esc(perTrade)}</td>
               <td class="num tabular">${esc(fmtPlat(o.platinum))}</td>
+              <td class="col-action">
+                <button type="button" class="btn btn-ghost btn-sm copy-whisper-btn" data-copy-whisper="${esc(whisper)}">Copy</button>
+              </td>
             </tr>
           `;
         })
         .join("");
     };
 
-    els.inspectorBuysTbody.innerHTML = renderRows(buys, "No matching buy bids");
-    els.inspectorSellsTbody.innerHTML = renderRows(sells, "No matching sell asks");
+    els.inspectorBuysTbody.innerHTML = renderRows(buys, "buy", "No matching buy bids");
+    els.inspectorSellsTbody.innerHTML = renderRows(sells, "sell", "No matching sell asks");
   }
 
   async function loadInspectorStats(refresh = false) {
@@ -1417,15 +3268,21 @@
         try {
           const bundle = await loadStaticItemBundle(state.inspector.urlName);
           const win = els.inspectorWindow.value;
-          const is48h = win === "48hours";
-          const ranks = is48h
-            ? Array.isArray(bundle.available_ranks_48h)
-              ? bundle.available_ranks_48h
-              : []
-            : Array.isArray(bundle.available_ranks_90d)
-            ? bundle.available_ranks_90d
-            : [];
-          const statsMap = is48h ? bundle.stats_48hours || {} : bundle.stats_90days || {};
+          let ranks = [];
+          let statsMap = {};
+          if (win === "48hours") {
+            ranks = Array.isArray(bundle.available_ranks_48h) ? bundle.available_ranks_48h : [];
+            statsMap = bundle.stats_48hours || {};
+          } else if (win === "365days") {
+            ranks = Array.isArray(bundle.available_ranks_365d) ? bundle.available_ranks_365d : [];
+            statsMap = bundle.stats_365days || {};
+          } else if (win === "all") {
+            ranks = Array.isArray(bundle.available_ranks_all) ? bundle.available_ranks_all : [];
+            statsMap = bundle.stats_all || {};
+          } else {
+            ranks = Array.isArray(bundle.available_ranks_90d) ? bundle.available_ranks_90d : [];
+            statsMap = bundle.stats_90days || {};
+          }
           const requestedRank = String(state.inspector.rank >= 0 ? state.inspector.rank : -1);
           let entry = statsMap[requestedRank];
           if (!entry && ranks.length > 0) {
@@ -1454,7 +3311,7 @@
           mod_rank: String(state.inspector.rank >= 0 ? state.inspector.rank : -1),
           refresh: refresh ? "true" : "false",
         });
-        data = await apiJson(`./api/stats/${encodeURIComponent(state.inspector.urlName)}?${qs}`);
+        data = await apiJson(apiUrl(`./api/stats/${encodeURIComponent(state.inspector.urlName)}?${qs}`));
       }
       const ranks = Array.isArray(data.available_ranks) ? data.available_ranks : [];
       const activeRank = data.summary?.series?.mod_rank ?? state.inspector.rank;
@@ -1474,8 +3331,10 @@
       }
 
       const s = data.summary || {};
-      els.statMedian.textContent = s.latest_median !== null && s.latest_median !== undefined ? `${fmtNum(s.latest_median, 1)}p` : "n/a";
-      els.statAvg.textContent = s.latest_avg !== null && s.latest_avg !== undefined ? `${fmtNum(s.latest_avg, 1)}p` : "n/a";
+      els.statMedian.textContent =
+        s.latest_median !== null && s.latest_median !== undefined ? `${fmtNum(s.latest_median, 1)}p` : "n/a";
+      els.statAvg.textContent =
+        s.latest_avg !== null && s.latest_avg !== undefined ? `${fmtNum(s.latest_avg, 1)}p` : "n/a";
       els.statRange.textContent =
         s.latest_min !== null && s.latest_max !== null && s.latest_min !== undefined
           ? `${fmtNum(s.latest_min)}-${fmtNum(s.latest_max)}p`
@@ -1486,6 +3345,16 @@
         s.change_pct > 0 ? "val-profit" : s.change_pct < 0 ? "val-loss" : ""
       }`;
 
+      if (
+        (els.inspectorWindow.value === "90days" || els.inspectorWindow.value === "all") &&
+        state.inspector.avg90d === null &&
+        s.latest_avg !== null &&
+        s.latest_avg !== undefined
+      ) {
+        state.inspector.avg90d = s.latest_avg;
+        renderInspectorMetaBadges();
+      }
+
       const pts = Array.isArray(data.points) ? data.points : [];
       renderSvgChart(pts);
       els.inspectorStatsNote.textContent = pts.length
@@ -1494,6 +3363,9 @@
     } catch (err) {
       renderSvgChart([]);
       els.inspectorStatsNote.textContent = `Stats unavailable: ${err.message}`;
+      if (refresh) {
+        setStatus(`Stats sync failed: ${err.message}`, "error");
+      }
     } finally {
       els.inspectorStatsRefreshBtn.disabled = false;
     }
@@ -1508,7 +3380,7 @@
       return;
     }
 
-    const pad = { top: 16, right: 14, bottom: 28, left: 44 };
+    const pad = { top: 20, right: 14, bottom: 28, left: 44 };
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
 
@@ -1547,6 +3419,50 @@
       parts.push(`<rect x="${x}" y="${y}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="#3c4351" />`);
     }
 
+    const firstDate = (points[0].datetime || "").slice(0, 10);
+    const lastDate = (points[points.length - 1].datetime || "").slice(0, 10);
+
+    // P3.2 Subtle Vertical Catalyst/Patch Event Markers inside [firstDate, lastDate]
+    const urlName = state.inspector.urlName;
+    const occurrences = state.catalysts.occurrences || [];
+    if (urlName && occurrences.length > 0 && firstDate && lastDate) {
+      const firstMs = Date.parse(`${firstDate}T00:00:00Z`);
+      const lastMs = Date.parse(`${lastDate}T00:00:00Z`);
+      if (!Number.isNaN(firstMs) && !Number.isNaN(lastMs) && lastMs > firstMs) {
+        const tags = getItemTags(urlName).map((t) => String(t).toLowerCase());
+        const seenMarkers = new Set();
+        let markerIdx = 0;
+        for (const occ of occurrences) {
+          const slugMatch = Array.isArray(occ.target_slugs) && occ.target_slugs.includes(urlName);
+          const tagMatch =
+            Array.isArray(occ.target_tags) &&
+            occ.target_tags.some((t) => tags.includes(String(t).toLowerCase()));
+          if (!slugMatch && !tagMatch) continue;
+          const occDate = String(occ.started_at || "").slice(0, 10);
+          const occMs = Date.parse(`${occDate}T00:00:00Z`);
+          if (Number.isNaN(occMs) || occMs < firstMs || occMs > lastMs) continue;
+          const dedupeKey = `${occ.catalyst_key}:${occDate}`;
+          if (seenMarkers.has(dedupeKey)) continue;
+          seenMarkers.add(dedupeKey);
+
+          const mx = pad.left + ((occMs - firstMs) / (lastMs - firstMs)) * plotW;
+          const anchor = mx > W - pad.right - 90 ? "end" : "start";
+          const labelX = anchor === "end" ? mx - 3 : mx + 3;
+          const labelY = pad.top + 11 + (markerIdx % 2) * 14;
+          const shortTitle = String(occ.title || occ.catalyst_key).replace(/^Operation:\s*/i, "");
+          const labelText = `${shortTitle.slice(0, 14)} ${occDate.slice(5)}`;
+          parts.push(
+            `<line x1="${mx.toFixed(1)}" y1="${pad.top}" x2="${mx.toFixed(1)}" y2="${(pad.top + plotH).toFixed(1)}" stroke="#e7b04f" stroke-width="1" stroke-dasharray="3 3" opacity="0.65" />`
+          );
+          parts.push(
+            `<text x="${labelX.toFixed(1)}" y="${labelY}" text-anchor="${anchor}" fill="#e7b04f" font-size="12" font-family="sans-serif">${esc(labelText)}</text>`
+          );
+          markerIdx += 1;
+          if (markerIdx >= 4) break;
+        }
+      }
+    }
+
     const avgPath = avgs
       .map((v, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`)
       .join(" ");
@@ -1557,16 +3473,79 @@
       .join(" ");
     parts.push(`<path d="${medPath}" fill="none" stroke="#e2a84b" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" />`);
 
-    const firstDate = (points[0].datetime || "").slice(0, 10);
-    const lastDate = (points[points.length - 1].datetime || "").slice(0, 10);
     parts.push(`<text x="${pad.left}" y="${H - 6}" fill="#928b80" font-size="12" font-family="sans-serif">${esc(firstDate)}</text>`);
     parts.push(`<text x="${W - pad.right}" y="${H - 6}" text-anchor="end" fill="#928b80" font-size="12" font-family="sans-serif">${esc(lastDate)}</text>`);
 
     svg.innerHTML = parts.join("");
   }
 
+  function prefillTradeLogFromInspector() {
+    if (!state.inspector.urlName) return;
+    let orders = state.inspector.orders || [];
+    const hasSpecificVariant =
+      state.inspector.rank >= 0 ||
+      state.inspector.subtype !== null ||
+      state.inspector.amberStars !== null ||
+      state.inspector.cyanStars !== null;
+    if (hasSpecificVariant) {
+      orders = orders.filter(orderMatchesInspectorVariant);
+    }
+    const topBuy = orders
+      .filter((o) => o.order_type === "buy")
+      .sort((a, b) => b.platinum - a.platinum)[0];
+    const topSell = orders
+      .filter((o) => o.order_type === "sell")
+      .sort((a, b) => a.platinum - b.platinum)[0];
+
+    els.tradeUrlName.value = state.inspector.urlName;
+    els.tradeVariantLabel.value = state.inspector.variantLabel || "";
+    els.tradeStrategy.value = state.activeTab === "arbitrage" ? "arbitrage" : "spread";
+    els.tradeBuyPlat.value = topBuy ? String(topBuy.platinum) : "0";
+    els.tradeSellPlat.value = topSell ? String(topSell.platinum) : "0";
+    els.tradeQuantity.value = "1";
+    switchTab("trades");
+    els.tradeBuyPlat.focus();
+  }
+
+  async function copyPartWhisper(partUrl, partName, btnEl) {
+    try {
+      const scope = els.arbStatus.value || "ingame";
+      const data = await loadOrdersForSlug(partUrl, scope, false);
+      const sells = (Array.isArray(data.orders) ? data.orders : [])
+        .filter(
+          (o) =>
+            o.order_type === "sell" &&
+            o.visible !== false &&
+            Number(o.platinum) > 0 &&
+            Number(o.quantity) > 0 &&
+            Number(o.per_trade || 1) <= 1
+        )
+        .sort((a, b) => a.platinum - b.platinum);
+
+      if (sells.length === 0) {
+        setStatus(`No cached seller orders available for ${partName}.`, "error");
+        return;
+      }
+      const best = sells[0];
+      const whisper = formatWhisper({
+        side: "sell",
+        ingameName: best.ingame_name,
+        itemName: partName,
+        platinum: best.platinum,
+        rank: best.rank,
+        subtype: best.subtype,
+        amberStars: best.amber_stars,
+        cyanStars: best.cyan_stars,
+      });
+      await copyTextToClipboard(whisper, btnEl);
+    } catch (err) {
+      setStatus(`Could not build whisper for ${partName}: ${err.message}`, "error");
+    }
+  }
+
   // Event Wiring
   els.refreshCatalogBtn.addEventListener("click", refreshCatalog);
+  els.liveStreamBtn.addEventListener("click", toggleLiveStream);
 
   for (const btn of els.tabButtons) {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
@@ -1589,6 +3568,7 @@
   let spreadFilterTimer = null;
   for (const el of [
     els.spreadStatus,
+    els.spreadQty,
     els.spreadMinProfit,
     els.spreadMinRoi,
     els.spreadMinOrders,
@@ -1602,6 +3582,8 @@
     clearTimeout(spreadFilterTimer);
     spreadFilterTimer = setTimeout(loadSpreads, 180);
   });
+  els.exportSpreadsCsvBtn.addEventListener("click", () => exportTrades("spreads", "csv"));
+  els.exportSpreadsJsonBtn.addEventListener("click", () => exportTrades("spreads", "json"));
 
   let arbFilterTimer = null;
   for (const el of [
@@ -1618,9 +3600,107 @@
     clearTimeout(arbFilterTimer);
     arbFilterTimer = setTimeout(loadArbitrage, 180);
   });
+  els.exportArbCsvBtn.addEventListener("click", () => exportTrades("arbitrage", "csv"));
+  els.exportArbJsonBtn.addEventListener("click", () => exportTrades("arbitrage", "json"));
+
+  let valFilterTimer = null;
+  for (const el of [
+    els.valKind,
+    els.valStatus,
+    els.valRarity,
+    els.valMinProfit,
+    els.valEndoCost,
+    els.valWatchlistOnly,
+  ]) {
+    el.addEventListener("change", loadValuations);
+  }
+  els.valQuery.addEventListener("input", () => {
+    clearTimeout(valFilterTimer);
+    valFilterTimer = setTimeout(loadValuations, 180);
+  });
+
+  els.tradeLogForm.addEventListener("submit", submitTradeLog);
+  els.savePresetBtn.addEventListener("click", saveCurrentPreset);
+
+  els.exportWatchlistBtn.addEventListener("click", exportWatchlist);
+  els.importWatchlistBtn.addEventListener("click", () => els.importWatchlistFile.click());
+  els.importWatchlistFile.addEventListener("change", async () => {
+    const file = els.importWatchlistFile.files?.[0];
+    els.importWatchlistFile.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const payload = normalizeWatchlistImportInput(text);
+      await importWatchlistPayload(payload);
+    } catch (err) {
+      setStatus(`Watchlist import failed: ${err.message}`, "error");
+    }
+  });
+  els.importWatchlistTextBtn.addEventListener("click", async () => {
+    try {
+      const payload = normalizeWatchlistImportInput(els.importWatchlistText.value);
+      await importWatchlistPayload(payload);
+      els.importWatchlistText.value = "";
+    } catch (err) {
+      setStatus(`Watchlist import failed: ${err.message}`, "error");
+    }
+  });
+
+  els.syncCatalystsBtn.addEventListener("click", refreshCatalysts);
+  els.catalystForm.addEventListener("submit", submitCatalystForm);
 
   // Table & List Delegated Clicks / Keydowns
   function handleDelegatedActivation(e) {
+    const copyWhisperBtn = e.target.closest("[data-copy-whisper]");
+    if (copyWhisperBtn) {
+      e.stopPropagation();
+      copyTextToClipboard(copyWhisperBtn.dataset.copyWhisper, copyWhisperBtn);
+      return;
+    }
+
+    const copyPartBtn = e.target.closest("[data-copy-part-url]");
+    if (copyPartBtn) {
+      e.stopPropagation();
+      copyPartWhisper(
+        copyPartBtn.dataset.copyPartUrl,
+        copyPartBtn.dataset.copyPartName || copyPartBtn.dataset.copyPartUrl,
+        copyPartBtn
+      );
+      return;
+    }
+
+    const runPresetBtn = e.target.closest("[data-run-preset-id]");
+    if (runPresetBtn) {
+      const preset = state.presets.find((p) => String(p.id) === String(runPresetBtn.dataset.runPresetId));
+      if (preset) {
+        applyRequestToScanForm(preset.request);
+        if (state.staticMode) {
+          setStatus(`Loaded preset "${preset.name}" into scanner form (read-only static mode).`, "normal");
+        } else {
+          executeScan(preset.request);
+        }
+      }
+      return;
+    }
+
+    const delPresetBtn = e.target.closest("[data-del-preset-id]");
+    if (delPresetBtn) {
+      deletePreset(delPresetBtn.dataset.delPresetId);
+      return;
+    }
+
+    const delTradeBtn = e.target.closest("[data-del-trade-id]");
+    if (delTradeBtn) {
+      deleteTradeLog(delTradeBtn.dataset.delTradeId);
+      return;
+    }
+
+    const delCatBtn = e.target.closest("[data-del-catalyst-id]");
+    if (delCatBtn) {
+      deleteCatalyst(delCatBtn.dataset.delCatalystId);
+      return;
+    }
+
     const pinBtn = e.target.closest("[data-pin-url]");
     if (pinBtn) {
       e.stopPropagation();
@@ -1678,6 +3758,19 @@
       return;
     }
 
+    const valRow = e.target.closest("tr[data-val-inspect]");
+    if (valRow) {
+      openInspector({
+        urlName: valRow.dataset.url,
+        itemName: valRow.dataset.name,
+        rank: valRow.dataset.rank !== undefined ? Number(valRow.dataset.rank) : -1,
+        amberStars: valRow.dataset.amber,
+        cyanStars: valRow.dataset.cyan,
+        variantLabel: valRow.dataset.variant || null,
+      });
+      return;
+    }
+
     const watchRow = e.target.closest("#watchlist-tbody tr[data-url]");
     if (watchRow) {
       openInspector({
@@ -1727,35 +3820,17 @@
 
   els.scanForm.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const mode = els.scanMode.value;
-    const urlNames = els.scanItemsInput.value
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    if (mode === "items" && urlNames.length === 0) {
+    const payload = readScannerFormRequest();
+    if (payload.mode === "items" && payload.url_names.length === 0) {
       setStatus("Enter at least one item slug before scanning Selected Items.", "error");
       els.scanItemsInput.focus();
       return;
     }
-    if (mode === "watchlist" && state.watchlist.length === 0) {
+    if (payload.mode === "watchlist" && state.watchlist.length === 0) {
       setStatus("Your watchlist is empty. Pin items or switch Scan Source to Category.", "error");
       return;
     }
-
-    await executeScan({
-      mode,
-      url_names: mode === "items" ? urlNames : [],
-      tag: mode === "category" && els.scanTag.value ? els.scanTag.value : null,
-      sets_only: mode === "category" ? els.scanSetsOnly.checked : false,
-      query: mode === "category" && els.scanQuery.value.trim() ? els.scanQuery.value.trim() : null,
-      limit: Math.min(50, Math.max(1, Number(els.scanLimit.value || 15))),
-      max_targets: Math.min(100, Math.max(1, Number(els.scanMaxTargets.value || 50))),
-      include_set_parts: els.scanIncludeParts.checked,
-      include_stats: els.scanIncludeStats.checked,
-      ttl_seconds: Math.max(0, Number(els.scanTtl.value || 300)),
-      force_refresh: els.scanForceRefresh.checked,
-    });
+    await executeScan(payload);
   });
 
   els.pinStarterSetsBtn.addEventListener("click", pinStarterPrimeSets);
@@ -1770,12 +3845,15 @@
 
   // Inspector Events
   els.inspectorCloseBtn.addEventListener("click", closeInspector);
+  els.inspectorLogTradeBtn.addEventListener("click", prefillTradeLogFromInspector);
   els.inspectorRefreshBtn.addEventListener("click", () => loadInspectorOrders(true));
   els.inspectorPinBtn.addEventListener("click", () => {
     if (state.inspector.urlName) {
       toggleWatchlistPin(state.inspector.urlName);
     }
   });
+  els.calcModRarity.addEventListener("change", updateInspectorRankCalculator);
+  els.calcEndoCost.addEventListener("input", updateInspectorRankCalculator);
   els.inspectorWindow.addEventListener("change", () => loadInspectorStats(false));
   els.inspectorRank.addEventListener("change", () => {
     state.inspector.rank = Number(els.inspectorRank.value);
@@ -1787,10 +3865,20 @@
   // Initial Load
   async function init() {
     syncScanModeFields();
+    syncValuationFields();
     renderSvgChart([]);
     await loadHealth();
-    await loadWatchlist();
-    await Promise.all([loadSpreads(), loadArbitrage()]);
+    if (!state.staticMode && !state.health.ok) {
+      return;
+    }
+    await Promise.all([
+      loadWatchlist(),
+      loadCatalysts(),
+      loadPresets(),
+      loadTradeLog(),
+      syncStreamStatusOnInit(),
+    ]);
+    await Promise.all([loadSpreads(), loadArbitrage(), loadValuations()]);
   }
 
   init();

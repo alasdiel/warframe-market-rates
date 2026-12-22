@@ -1,0 +1,24 @@
+[package]
+name = "wfm-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "wfm_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = "2.8"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = "2.13"
+tokio.workspace = true
+wfm-core.workspace = true
+wfm-web = { path = "../crates/web" }
+
+[dev-dependencies]
+reqwest.workspace = true

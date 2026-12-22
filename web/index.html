@@ -22,6 +22,20 @@
       </div>
 
       <div class="topbar-actions">
+        <div id="live-stream-pill" class="health-pill stream-pill" aria-live="polite">
+          <svg class="stream-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2L14 8L8 14L2 8L8 2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+            <path d="M8 5.2L10.8 8L8 10.8L5.2 8L8 5.2Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+          </svg>
+          <span id="live-stream-status" class="tabular">Live Stream: Off</span>
+        </div>
+        <button id="live-stream-btn" type="button" class="btn btn-secondary">
+          <svg class="btn-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4.5 3.5L12.5 8L4.5 12.5V3.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+          </svg>
+          <span id="live-stream-btn-label">Live Stream</span>
+        </button>
+
         <div id="health-pill" class="health-pill" aria-live="polite">
           <span id="health-rps" class="tabular">1.5 req/s</span>
           <span class="pill-sep" aria-hidden="true">/</span>
@@ -67,6 +81,32 @@
           <span id="tab-count-arbitrage" class="tab-count tabular">0</span>
         </button>
         <button
+          id="tab-valuations"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="view-valuations"
+          class="tab-btn"
+          data-tab="valuations"
+          tabindex="-1"
+        >
+          <span>Valuations</span>
+          <span id="tab-count-valuations" class="tab-count tabular">0</span>
+        </button>
+        <button
+          id="tab-trades"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="view-trades"
+          class="tab-btn"
+          data-tab="trades"
+          tabindex="-1"
+        >
+          <span>Trade Log</span>
+          <span id="tab-count-trades" class="tab-count tabular">0</span>
+        </button>
+        <button
           id="tab-scanner"
           type="button"
           role="tab"
@@ -100,6 +140,8 @@
             </div>
             <div class="panel-meta">
               <span id="spreads-summary" class="meta-text tabular">0 opportunities</span>
+              <button id="export-spreads-csv-btn" type="button" class="btn btn-secondary btn-sm">Export CSV</button>
+              <button id="export-spreads-json-btn" type="button" class="btn btn-secondary btn-sm">Export JSON</button>
             </div>
           </div>
 
@@ -110,6 +152,14 @@
                 <option value="ingame">In-Game Only</option>
                 <option value="online">Online + In-Game</option>
                 <option value="all">All (incl. Offline)</option>
+              </select>
+            </div>
+            <div class="field field-num">
+              <label for="spread-qty">Qty</label>
+              <select id="spread-qty">
+                <option value="1">1 unit</option>
+                <option value="2">2 units</option>
+                <option value="5">5 units</option>
               </select>
             </div>
             <div class="field field-num">
@@ -177,6 +227,8 @@
                   <th scope="col" class="num">ROI</th>
                   <th scope="col" class="num">Depth (B/S)</th>
                   <th scope="col" class="num">48h Vol</th>
+                  <th scope="col" class="num">90d Avg</th>
+                  <th scope="col" class="num">vs 90d</th>
                   <th scope="col" class="col-action">Watch</th>
                 </tr>
               </thead>
@@ -200,6 +252,8 @@
             </div>
             <div class="panel-meta">
               <span id="arbitrage-summary" class="meta-text tabular">0 sets</span>
+              <button id="export-arb-csv-btn" type="button" class="btn btn-secondary btn-sm">Export CSV</button>
+              <button id="export-arb-json-btn" type="button" class="btn btn-secondary btn-sm">Export JSON</button>
             </div>
           </div>
 
@@ -270,7 +324,185 @@
           </div>
         </section>
 
-        <!-- View 3: Watchlist & On-Demand Scanner -->
+        <!-- View 3: Valuations -->
+        <section
+          id="view-valuations"
+          role="tabpanel"
+          aria-labelledby="tab-valuations"
+          class="workspace-panel"
+          hidden
+        >
+          <div class="panel-head">
+            <div class="panel-title-group">
+              <h2>Valuations</h2>
+              <p class="panel-desc">Efficiency rankings computed from cached recipes and order books for Ducats, Ayatan Endo, Relic Refinements, and Mod Rank Upgrades.</p>
+            </div>
+            <div class="panel-meta">
+              <span id="valuations-summary" class="meta-text tabular">0 entries</span>
+            </div>
+          </div>
+
+          <form id="val-filters" class="filter-bar" autocomplete="off">
+            <div class="field">
+              <label for="val-kind">Calculator</label>
+              <select id="val-kind">
+                <option value="ducats">Ducats / Plat</option>
+                <option value="endo">Ayatan Endo / Plat</option>
+                <option value="relics">Relic Refinements</option>
+                <option value="rank_upgrades">Mod Rank Upgrades</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="val-status">Trader Status</label>
+              <select id="val-status">
+                <option value="ingame">In-Game Only</option>
+                <option value="online">Online + In-Game</option>
+                <option value="all">All (incl. Offline)</option>
+              </select>
+            </div>
+            <div class="field" id="val-rarity-field" hidden>
+              <label for="val-rarity">Mod Rarity</label>
+              <select id="val-rarity">
+                <option value="">All Rarities</option>
+                <option value="common">Common</option>
+                <option value="uncommon">Uncommon</option>
+                <option value="rare">Rare</option>
+                <option value="legendary">Legendary</option>
+              </select>
+            </div>
+            <div class="field field-num" id="val-min-profit-field" hidden>
+              <label for="val-min-profit">Min Net (p)</label>
+              <input id="val-min-profit" type="number" step="1" value="1" />
+            </div>
+            <div class="field field-num" id="val-endo-cost-field" hidden>
+              <label for="val-endo-cost">Plat / 1k Endo</label>
+              <input id="val-endo-cost" type="number" min="0" step="0.5" value="0" />
+            </div>
+            <div class="field field-grow">
+              <label for="val-query">Filter Name</label>
+              <input id="val-query" type="search" placeholder="Search item or slug..." />
+            </div>
+            <label class="toggle-field" for="val-watchlist-only" id="val-watchlist-wrap" hidden>
+              <input id="val-watchlist-only" type="checkbox" />
+              <span>Watchlist only</span>
+            </label>
+          </form>
+
+          <div id="valuations-empty" class="empty-state" hidden>
+            <h3>No valuation entries match</h3>
+            <p>Valuations derive from cached set recipes, Prime parts, relics, Ayatan sculptures, and ranked mods. Run an on-demand scan for the relevant category first.</p>
+            <div class="empty-actions">
+              <button type="button" class="btn btn-secondary" data-action="goto-scanner">Open Watchlist &amp; Scanner</button>
+            </div>
+          </div>
+
+          <div id="valuations-table-wrap" class="table-scroll">
+            <table class="data-table" aria-label="Valuation efficiency rankings">
+              <thead id="valuations-thead"></thead>
+              <tbody id="valuations-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- View 4: Realized Trade Log -->
+        <section
+          id="view-trades"
+          role="tabpanel"
+          aria-labelledby="tab-trades"
+          class="workspace-panel"
+          hidden
+        >
+          <div class="panel-head">
+            <div class="panel-title-group">
+              <h2>Trade Log</h2>
+              <p class="panel-desc">Record completed buys and sells to track realized platinum profit, cost-weighted ROI, and win rate locally.</p>
+            </div>
+            <div class="panel-meta">
+              <span id="trades-mode-note" class="meta-text tabular">Local ledger</span>
+            </div>
+          </div>
+
+          <dl class="stats-strip trade-summary-strip" aria-label="Realized portfolio summary">
+            <div class="stat-item">
+              <dt>Realized Profit</dt>
+              <dd id="trade-sum-profit" class="tabular">0p</dd>
+            </div>
+            <div class="stat-item">
+              <dt>Avg ROI</dt>
+              <dd id="trade-sum-roi" class="tabular">0.0%</dd>
+            </div>
+            <div class="stat-item">
+              <dt>Win Rate</dt>
+              <dd id="trade-sum-winrate" class="tabular">0.0%</dd>
+            </div>
+            <div class="stat-item">
+              <dt>Logged Trades</dt>
+              <dd id="trade-sum-count" class="tabular">0</dd>
+            </div>
+          </dl>
+
+          <form id="trade-log-form" class="filter-bar trade-log-form" autocomplete="off">
+            <div class="field field-grow">
+              <label for="trade-url-name">Item Slug</label>
+              <input id="trade-url-name" type="text" required placeholder="e.g. wisp_prime_set" />
+            </div>
+            <div class="field">
+              <label for="trade-variant-label">Variant (optional)</label>
+              <input id="trade-variant-label" type="text" placeholder="Rank 10, Radiant..." />
+            </div>
+            <div class="field">
+              <label for="trade-strategy">Strategy</label>
+              <select id="trade-strategy">
+                <option value="spread">Spread</option>
+                <option value="arbitrage">Arbitrage</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div class="field field-num">
+              <label for="trade-buy-plat">Buy (p)</label>
+              <input id="trade-buy-plat" type="number" min="0" step="1" required value="0" />
+            </div>
+            <div class="field field-num">
+              <label for="trade-sell-plat">Sell (p)</label>
+              <input id="trade-sell-plat" type="number" min="0" step="1" required value="0" />
+            </div>
+            <div class="field field-num">
+              <label for="trade-quantity">Qty</label>
+              <input id="trade-quantity" type="number" min="1" step="1" required value="1" />
+            </div>
+            <div class="field field-grow">
+              <label for="trade-notes">Notes</label>
+              <input id="trade-notes" type="text" placeholder="Optional note..." />
+            </div>
+            <button type="submit" class="btn btn-primary">Log Trade</button>
+          </form>
+
+          <div id="trades-empty" class="empty-state" hidden>
+            <h3>No trades logged yet</h3>
+            <p>Log completed flips manually above or use the Log Trade shortcut inside any inspected item's drawer.</p>
+          </div>
+
+          <div id="trades-table-wrap" class="table-scroll">
+            <table class="data-table" aria-label="Realized trade history">
+              <thead>
+                <tr>
+                  <th scope="col">Item &amp; Variant</th>
+                  <th scope="col">Strategy</th>
+                  <th scope="col" class="num">Buy</th>
+                  <th scope="col" class="num">Sell</th>
+                  <th scope="col" class="num">Qty</th>
+                  <th scope="col" class="num">Profit</th>
+                  <th scope="col" class="num">ROI</th>
+                  <th scope="col">Closed</th>
+                  <th scope="col" class="col-action">Action</th>
+                </tr>
+              </thead>
+              <tbody id="trade-log-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- View 5: Watchlist & On-Demand Scanner -->
         <section
           id="view-scanner"
           role="tabpanel"
@@ -286,6 +518,18 @@
               </div>
               <div class="panel-meta">
                 <span id="scan-eta-badge" class="status-badge tabular">Estimated: ~10s at 1.5 req/s</span>
+              </div>
+            </div>
+
+            <div class="presets-bar">
+              <div class="presets-head">
+                <span class="meta-text">Saved Presets</span>
+                <div id="preset-pills" class="preset-pills" aria-label="Quick-launch scan presets"></div>
+              </div>
+              <div class="preset-save-row">
+                <label class="sr-only" for="preset-name-input">Preset name</label>
+                <input id="preset-name-input" type="text" placeholder="Preset name..." autocomplete="off" />
+                <button id="save-preset-btn" type="button" class="btn btn-secondary btn-sm">Save Current as Preset</button>
               </div>
             </div>
 
@@ -390,9 +634,21 @@
                 <p class="panel-desc">Search the local catalog to pin items or add starter Prime sets for repeatable one-click scans.</p>
               </div>
               <div class="panel-meta">
+                <button id="export-watchlist-btn" type="button" class="btn btn-secondary btn-sm">Export Watchlist</button>
+                <button id="import-watchlist-btn" type="button" class="btn btn-secondary btn-sm">Import Watchlist</button>
+                <input id="import-watchlist-file" type="file" accept=".json,application/json" hidden />
                 <button id="pin-starter-sets-btn" type="button" class="btn btn-secondary">Pin Starter Prime Sets</button>
               </div>
             </div>
+
+            <details id="watchlist-import-paste" class="inline-disclosure">
+              <summary class="meta-text">Or paste watchlist JSON / slugs</summary>
+              <div class="inline-disclosure-body">
+                <label class="sr-only" for="import-watchlist-text">Watchlist JSON or slugs</label>
+                <textarea id="import-watchlist-text" rows="2" placeholder='Paste Watchlist JSON bundle or comma-separated slugs (e.g. ["wisp_prime_set", "blind_rage"])'></textarea>
+                <button id="import-watchlist-text-btn" type="button" class="btn btn-secondary btn-sm">Import Pasted JSON</button>
+              </div>
+            </details>
 
             <div class="catalog-search-bar">
               <div class="field field-grow">
@@ -451,6 +707,102 @@
               </div>
             </div>
           </div>
+
+          <!-- P3.1 Collapsible Overdue Catalysts Panel -->
+          <details id="catalysts-panel" class="workspace-panel catalysts-details">
+            <summary class="catalysts-summary">
+              <span class="catalysts-summary-title">Overdue Catalysts &amp; Rotation Clocks</span>
+              <span id="catalysts-summary-badge" class="status-badge tabular">0 tracked</span>
+            </summary>
+
+            <div class="catalysts-body">
+              <div class="section-subhead">
+                <span id="catalysts-status" class="meta-text">Offline seed baseline (zero WFM API budget).</span>
+                <button id="sync-catalysts-btn" type="button" class="btn btn-secondary btn-sm">Sync Worldstate Feeds</button>
+              </div>
+
+              <div class="table-scroll">
+                <table class="data-table" aria-label="Catalyst recurrence status">
+                  <thead>
+                    <tr>
+                      <th scope="col">Catalyst / Rotation</th>
+                      <th scope="col">Category</th>
+                      <th scope="col" class="num">Days Since</th>
+                      <th scope="col" class="num">Median Cycle</th>
+                      <th scope="col" class="num">Maturity</th>
+                      <th scope="col">Phase</th>
+                    </tr>
+                  </thead>
+                  <tbody id="catalysts-status-tbody"></tbody>
+                </table>
+              </div>
+
+              <div class="catalysts-subsection">
+                <div class="section-subhead">
+                  <h3>Add Manual Catalyst Occurrence</h3>
+                </div>
+                <form id="catalyst-form" class="filter-bar" autocomplete="off">
+                  <div class="field">
+                    <label for="cat-key">Catalyst Key</label>
+                    <input id="cat-key" type="text" required placeholder="e.g. plague_star" list="cat-key-suggestions" />
+                    <datalist id="cat-key-suggestions">
+                      <option value="plague_star"></option>
+                      <option value="belly_of_the_beast"></option>
+                      <option value="tennocon_baro"></option>
+                      <option value="nights_of_naberus"></option>
+                      <option value="star_days"></option>
+                      <option value="prime_resurgence"></option>
+                      <option value="baro_kiteer"></option>
+                      <option value="prime_access_cycle"></option>
+                      <option value="mainline_update"></option>
+                    </datalist>
+                  </div>
+                  <div class="field field-grow">
+                    <label for="cat-title">Title</label>
+                    <input id="cat-title" type="text" required placeholder="Operation: Plague Star" />
+                  </div>
+                  <div class="field">
+                    <label for="cat-category">Category</label>
+                    <select id="cat-category">
+                      <option value="operation">Operation</option>
+                      <option value="baro">Baro</option>
+                      <option value="resurgence">Resurgence</option>
+                      <option value="patch_cycle">Patch Cycle</option>
+                      <option value="seasonal">Seasonal</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="cat-started-at">Started (YYYY-MM-DD)</label>
+                    <input id="cat-started-at" type="date" required />
+                  </div>
+                  <div class="field">
+                    <label for="cat-ended-at">Ended (optional)</label>
+                    <input id="cat-ended-at" type="date" />
+                  </div>
+                  <div class="field">
+                    <label for="cat-tags">Target Tags</label>
+                    <input id="cat-tags" type="text" placeholder="arcane_enhancement, exodia" />
+                  </div>
+                  <div class="field">
+                    <label for="cat-slugs">Target Slugs</label>
+                    <input id="cat-slugs" type="text" placeholder="optional_slug" />
+                  </div>
+                  <div class="field field-grow">
+                    <label for="cat-notes">Notes</label>
+                    <input id="cat-notes" type="text" placeholder="Optional note..." />
+                  </div>
+                  <button id="cat-submit-btn" type="submit" class="btn btn-primary btn-sm">Add Occurrence</button>
+                </form>
+
+                <div id="catalysts-manual-wrap" class="catalysts-manual-list" hidden>
+                  <div class="section-subhead">
+                    <h3>Manual Occurrences</h3>
+                  </div>
+                  <ul id="catalysts-manual-list" class="catalog-list"></ul>
+                </div>
+              </div>
+            </div>
+          </details>
         </section>
       </main>
 
@@ -463,6 +815,7 @@
               <code id="inspector-slug" class="slug-code"></code>
               <span id="inspector-variant" class="badge badge-accent" hidden></span>
             </div>
+            <div id="inspector-meta-badges" class="inspector-meta-badges" hidden></div>
           </div>
           <button id="inspector-close-btn" type="button" class="btn btn-ghost icon-only" aria-label="Close inspector">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -474,6 +827,7 @@
         <div class="inspector-toolbar">
           <span id="inspector-fetched-at" class="meta-text tabular">Not fetched yet</span>
           <div class="inspector-actions">
+            <button id="inspector-log-trade-btn" type="button" class="btn btn-secondary btn-sm">Log Trade</button>
             <button id="inspector-pin-btn" type="button" class="btn btn-secondary">Pin</button>
             <button id="inspector-refresh-btn" type="button" class="btn btn-primary">Refresh Orders</button>
           </div>
@@ -494,6 +848,7 @@
                       <th scope="col">Trader</th>
                       <th scope="col" class="num">Qty</th>
                       <th scope="col" class="num">Plat</th>
+                      <th scope="col" class="col-action">Whisper</th>
                     </tr>
                   </thead>
                   <tbody id="inspector-buys-tbody"></tbody>
@@ -509,6 +864,7 @@
                       <th scope="col">Trader</th>
                       <th scope="col" class="num">Qty</th>
                       <th scope="col" class="num">Plat</th>
+                      <th scope="col" class="col-action">Whisper</th>
                     </tr>
                   </thead>
                   <tbody id="inspector-sells-tbody"></tbody>
@@ -518,6 +874,52 @@
           </div>
         </section>
 
+        <!-- P1.1 Mod Rank-Upgrade Calculator (hairline-separated section, no nested card) -->
+        <section id="inspector-rank-calc-section" class="inspector-section" aria-labelledby="inspector-rank-calc-heading" hidden>
+          <div class="section-subhead">
+            <h3 id="inspector-rank-calc-heading">Mod Rank-Upgrade Calculator</h3>
+            <span id="calc-rank-pair" class="meta-text tabular">R0 → R10</span>
+          </div>
+          <div class="calc-controls">
+            <div class="field">
+              <label for="calc-mod-rarity">Rarity</label>
+              <select id="calc-mod-rarity">
+                <option value="common">Common</option>
+                <option value="uncommon">Uncommon</option>
+                <option value="rare">Rare</option>
+                <option value="legendary">Legendary</option>
+              </select>
+            </div>
+            <div class="field field-num">
+              <label for="calc-endo-cost">Plat / 1k Endo</label>
+              <input id="calc-endo-cost" type="number" min="0" step="0.5" value="0" />
+            </div>
+          </div>
+          <dl id="calc-results-strip" class="stats-strip calc-strip">
+            <div class="stat-item">
+              <dt>R0 → Max</dt>
+              <dd id="calc-prices" class="tabular">n/a</dd>
+            </div>
+            <div class="stat-item">
+              <dt>Endo</dt>
+              <dd id="calc-endo" class="tabular">n/a</dd>
+            </div>
+            <div class="stat-item">
+              <dt>Credits</dt>
+              <dd id="calc-credits" class="tabular">n/a</dd>
+            </div>
+            <div class="stat-item">
+              <dt>Net Margin</dt>
+              <dd id="calc-net-margin" class="tabular">n/a</dd>
+            </div>
+            <div class="stat-item">
+              <dt>Plat / 1k Endo</dt>
+              <dd id="calc-plat-per-endo" class="tabular">n/a</dd>
+            </div>
+          </dl>
+          <p id="calc-note" class="meta-text"></p>
+        </section>
+
         <section class="inspector-section" aria-labelledby="inspector-chart-heading">
           <div class="section-subhead">
             <h3 id="inspector-chart-heading">Closed Price History</h3>
@@ -525,6 +927,8 @@
               <select id="inspector-window" aria-label="Price history window">
                 <option value="90days">90 Days</option>
                 <option value="48hours">48 Hours</option>
+                <option value="365days">365 Days</option>
+                <option value="all">All Time</option>
               </select>
               <select id="inspector-rank" aria-label="Mod rank filter" hidden></select>
               <button id="inspector-stats-refresh-btn" type="button" class="btn btn-secondary btn-sm">Sync Stats</button>
