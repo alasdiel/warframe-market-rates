@@ -6,6 +6,8 @@ on:
     paths-ignore:
       - "docs/**"
       - "*.md"
+      - "install.sh"
+      - ".github/workflows/release.yml"
   schedule:
     - cron: "17 */6 * * *"
   workflow_dispatch:

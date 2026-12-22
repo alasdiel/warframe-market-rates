@@ -5,6 +5,54 @@ use tauri::Manager;
 use wfm_core::{DEFAULT_RPS, DEFAULT_USER_AGENT, MarketStore, WfmClient};
 use wfm_web::{AppState, start_embedded_server};
 
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub fn version_string() -> String {
+    format!("wfm-desktop {}", env!("CARGO_PKG_VERSION"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CliAction {
+    RunApp,
+    PrintVersion,
+    PrintHelp,
+}
+
+pub fn parse_cli_action<I, S>(args: I) -> CliAction
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut saw_help = false;
+    for arg in args.into_iter().skip(1) {
+        match arg.as_ref() {
+            "--version" | "-V" => return CliAction::PrintVersion,
+            "--help" | "-h" => saw_help = true,
+            _ => {}
+        }
+    }
+    if saw_help {
+        CliAction::PrintHelp
+    } else {
+        CliAction::RunApp
+    }
+}
+
+fn help_string() -> String {
+    format!(
+        "{}\n\n\
+Usage: wfm-desktop [OPTIONS]\n\n\
+Options:\n\
+  -V, --version    Print version information and exit\n\
+  -h, --help       Print this help message and exit\n\n\
+Environment variables:\n\
+  WFM_DB_PATH      Override SQLite database path (default: <app_data_dir>/market.db)\n\
+  WFM_RPS          Override API rate limit in requests per second (default: {DEFAULT_RPS})\n\
+  WFM_USER_AGENT   Override HTTP User-Agent header (default: {DEFAULT_USER_AGENT})",
+        version_string()
+    )
+}
+
 struct EmbeddedServerGuard(Option<tokio::task::JoinHandle<()>>);
 
 impl Drop for EmbeddedServerGuard {
@@ -83,6 +131,18 @@ fn save_export_file(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    match parse_cli_action(std::env::args()) {
+        CliAction::PrintVersion => {
+            println!("{}", version_string());
+            return;
+        }
+        CliAction::PrintHelp => {
+            println!("{}", help_string());
+            return;
+        }
+        CliAction::RunApp => {}
+    }
+
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![save_export_file])
         .setup(|app| {
