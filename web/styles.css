@@ -793,7 +793,35 @@ select:hover {
 
 .workspace-layout.has-inspector .data-table th,
 .workspace-layout.has-inspector .data-table td {
-  padding: 6px;
+  padding: 11px 12px;
+}
+
+.workspace-layout.has-inspector .data-table th:first-child,
+.workspace-layout.has-inspector .data-table td:first-child {
+  padding-left: 20px;
+}
+
+.workspace-layout.has-inspector .data-table th:last-child,
+.workspace-layout.has-inspector .data-table td:last-child {
+  padding-right: 20px;
+}
+
+.mini-table th,
+.mini-table td {
+  padding: 8px 10px;
+}
+
+.farm-source-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 170px;
+}
+
+.farm-source-cell .badge {
+  margin-left: 0;
+  flex-shrink: 0;
 }
 
 .workspace-layout.has-inspector .data-table th {

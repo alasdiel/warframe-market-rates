@@ -3129,6 +3129,7 @@
       };
       renderScanReport(report);
       await loadWatchlist();
+      await loadFarm();
       await loadSpreads();
       await loadArbitrage();
       if (state.activeTab === "valuations") await loadValuations();
@@ -3985,6 +3986,12 @@
         : "No cached order snapshot";
       renderOrderBook();
       updateInspectorRankCalculator();
+      if (refresh && !state.staticMode) {
+        if (state.activeTab === "farm") loadFarm();
+        else if (state.activeTab === "spreads") loadSpreads();
+        else if (state.activeTab === "arbitrage") loadArbitrage();
+        else if (state.activeTab === "valuations") loadValuations();
+      }
     } catch (err) {
       if (err?.name === "AbortError") return;
       if (
@@ -5062,7 +5069,7 @@
           .join(" · ");
         return `
           <tr class="trade-row ${tint}" data-inspect-url="${esc((f.drops && f.drops[0] && f.drops[0].url_name) || "")}" data-inspect-name="${esc((f.drops && f.drops[0] && f.drops[0].item_name) || f.name)}">
-            <td><strong>${esc(f.name)}</strong> <span class="badge badge-accent">0p</span></td>
+            <td><div class="farm-source-cell"><strong>${esc(f.name)}</strong><span class="badge badge-accent">0p</span></div></td>
             <td>${esc(f.mode)}</td>
             <td class="num tabular ${f.est_plat_per_hr !== null ? "val-profit" : "val-muted"}">${esc(pphText)}</td>
             <td class="num tabular">${esc(f.pace_label)}</td>
