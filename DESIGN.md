@@ -6,7 +6,7 @@ colors:
   surface-slate: "#171a1f"
   surface-elevated: "#20242b"
   border-hairline: "#2b303a"
-  border-strong: "#3c4351"
+  border-strong: "#68707e"
   ink-primary: "#f0ece4"
   ink-secondary: "#b6afa4"
   ink-muted: "#928b80"
@@ -78,17 +78,19 @@ components:
     backgroundColor: "{colors.accent-orokin}"
     textColor: "{colors.accent-ink}"
     rounded: "{rounded.md}"
-    padding: "8px 14px"
+    padding: "8px 12px"
   button-primary-hover:
     backgroundColor: "{colors.accent-orokin-hover}"
   button-secondary:
     backgroundColor: "{colors.surface-elevated}"
     textColor: "{colors.ink-primary}"
+    borderColor: "{colors.border-strong}"
     rounded: "{rounded.md}"
-    padding: "8px 14px"
+    padding: "8px 12px"
   input-field:
     backgroundColor: "{colors.ground-obsidian}"
     textColor: "{colors.ink-primary}"
+    borderColor: "{colors.border-strong}"
     rounded: "{rounded.md}"
     padding: "8px 12px"
   status-badge:
@@ -96,6 +98,12 @@ components:
     textColor: "{colors.ink-secondary}"
     rounded: "{rounded.sm}"
     padding: "4px 10px"
+  toast-notification:
+    backgroundColor: "{colors.surface-elevated}"
+    textColor: "{colors.ink-primary}"
+    borderColor: "{colors.border-strong}"
+    rounded: "{rounded.md}"
+    padding: "8px 12px"
   workspace-panel:
     backgroundColor: "{colors.surface-slate}"
     textColor: "{colors.ink-primary}"
@@ -109,11 +117,11 @@ components:
 **Creative North Star: "The Orokin Ledger"**
 Designed in **Operate** mode for a player running the dashboard on a second monitor alongside Warframe in a low-light room. The interface borrows the disciplined warmth of burnished brass and charcoal slate rather than generic neon-cyan dark mode: calm obsidian grounds, single-hairline structural separation, and crisp tabular numerals let profit spreads, executable ROI, and order depth read in a single glance.
 
-Every layout choice favors scanability, stability, and zero surprise. Controls stay consistent across Spread Flips, Prime Set Arbitrage, and Watchlist & Scanner, while clicking any trade opens a co-located side Inspector rather than interrupting workflow with a modal dialog.
+Every layout choice favors scanability, stability, and zero surprise. The workspace is organized into 5 core trading & operations tabs (**Spread Flips**, **Prime Set Arbitrage**, **Valuations**, **Trade Log**, and **Scanner & Watchlist**) plus a dedicated 6th **Catalysts** tab (**Catalysts & Rotation Clocks**). Controls stay consistent across every view, feedback routes through a fixed bottom-right toast queue, and clicking or activating any item opens a co-located side Inspector rather than interrupting workflow with a modal dialog.
 
 **Key Characteristics:**
-- Warm charcoal-obsidian ground (`#101215`) paired with neutral slate panels (`#171a1f`) and a single burnished Orokin gold action accent (`#e2a84b`).
-- Strictly flat elevation via `1px` borders (`#2b303a`) and surface value shifts — zero nested cards, zero glowing halos, zero decorative gradients.
+- Warm charcoal-obsidian ground (`#101215`) paired with neutral slate panels (`#171a1f`), elevated interactive surfaces (`#20242b`), and a single burnished Orokin gold action accent (`#e2a84b`).
+- Strictly flat elevation via `1px` hairline structural dividers (`#2b303a`), `>= 3.0:1` interactive borders (`#68707e`), and surface value shifts — zero nested bordered cards, zero glowing halos, zero decorative gradients.
 - Full `tabular-nums` alignment across every platinum price, ROI percentage, order depth, and 48h volume cell.
 - Consistent stroke-based inline SVG icons and a geometric Orokin prism brand mark in place of status dots or emoji glyphs.
 
@@ -135,8 +143,8 @@ Restrained dark-room ledger palette: warm charcoal surfaces carry all layout str
 - **Ground Obsidian** (`#101215`): Page canvas and form input wells.
 - **Surface Slate** (`#171a1f`): Top navigation bar, table panels, and side Inspector container.
 - **Surface Elevated** (`#20242b`): Secondary buttons, hover highlights, and sticky table headers.
-- **Border Hairline** (`#2b303a`): Panel boundaries and row dividers.
-- **Border Strong** (`#3c4351`): Interactive input borders and hover outlines.
+- **Border Hairline** (`#2b303a`): Panel boundaries, nav hairlines, and interior row/section dividers.
+- **Border Strong** (`#68707e`): Interactive input borders, button outlines, sticky table header dividers, segmented control frames, and toast borders (maintaining `>= 3.0:1` non-text contrast against obsidian `#101215`, slate `#171a1f`, and elevated `#20242b` surfaces).
 - **Ink Primary** (`#f0ece4`): Item names, primary numeric figures, and headings.
 - **Ink Secondary** (`#b6afa4`): Table column headers, form labels, and secondary values.
 - **Ink Muted** (`#928b80`): Timestamps, item slugs, and supporting metadata (maintaining `>= 4.5:1` contrast on slate).
@@ -157,36 +165,48 @@ Restrained dark-room ledger palette: warm charcoal surfaces carry all layout str
 - **Label** (`12px`, `600`, `1.35` line-height, `0.02em` tracking): Table column headers, badges, and form field captions (strict `>= 12px` legibility floor).
 
 ## Layout
-- **Top Utility Bar:** Full-width `56px`–`64px` bar holding the geometric SVG emblem + `h1` title on the left, rate-limit/catalog status badge and `Refresh Catalog` button on the right.
-- **Primary Workspace Navigation:** Horizontal tab strip switching cleanly between **Spread Flips**, **Prime Set Arbitrage**, and **Watchlist & Scanner** with keyboard `ArrowLeft` / `ArrowRight` support.
-- **Two-Column Desktop / Stacked Mobile Split:** On desktop (`>= 1080px`), the active trade view occupies the fluid left track (`minmax(0, 1fr)`) and the Inspector docks alongside it (`420px`) when an item is selected. Below `1080px` (including `390x844` mobile), the layout stacks cleanly with horizontal scroll containment confined to dense data tables (`.table-scroll`) and zero page-level horizontal overflow.
+- **Top Utility Bar:** Full-width `56px`–`64px` bar holding the geometric SVG emblem + `h1` title on the left, with the Live Stream status pill/toggle, rate-limit/catalog status badge, and `Refresh Catalog` button on the right.
+- **Primary Workspace Navigation (6-Tab IA):** Horizontal tab strip switching across **5 core trading & operations tabs** (**Spread Flips**, **Prime Set Arbitrage**, **Valuations**, **Trade Log**, and **Scanner & Watchlist**) plus the dedicated 6th **Catalysts** tab (**Catalysts & Rotation Clocks**). Active tabs use flat styling with a `2px` burnished Orokin Gold bottom underline (`#e2a84b`) sitting flush (`margin-bottom: -1px`) on the nav's `1px` bottom hairline (`#2b303a`), support `ArrowLeft` / `ArrowRight` / `Home` / `End` keyboard navigation, and scroll horizontally on narrow viewports (`<= 720px`).
+  - **Spread Flips:** 7-column compact ledger (`Item & Variant`, `Bid / Ask`, `Spread`, `ROI`, `Depth`, `48h Vol`, `Watch`) with 4 primary filters visible (`Filter Name`, `Trader Status`, `Sort By`, `Watchlist only`) plus a collapsible `Filters (N)` secondary drawer and `Reset` action.
+  - **Prime Set Arbitrage:** 8-column set-vs-parts breakdown with expandable part rows and compact cell padding when the Inspector is docked.
+  - **Valuations:** 4-option segmented calculator control (`Ducats / Plat`, `Ayatan Endo / Plat`, `Relic Refinements`, `Mod Rank Upgrades`) paired with filter-aware empty states and watchlist/pin parity across all 4 tables.
+  - **Trade Log:** Realized portfolio summary strip, item catalog autocomplete (`#trade-url-name`) with live profit/ROI preview, and clickable logged rows.
+  - **Scanner & Watchlist:** Segmented sub-tabs separating **Market Scanner** (load-only preset pills, primary scan source/filter controls, collapsible `Advanced Scan Settings`, live elapsed scan progress & browser cancel) from **Watchlist & Catalog** (flattened catalog search results and pinned watchlist).
+  - **Catalysts:** Dedicated top-level workspace view for tracking recurring events, Baro Ki'Teer rotations, and Prime Resurgence cycles alongside manual occurrence entries.
+- **Two-Column Desktop / Stacked Mobile Split:** On desktop (`>= 1080px`), the active trade view occupies the fluid left track (`minmax(0, 1fr)`) and the Inspector docks alongside it (`430px`) when an item is selected. Below `1080px` (including `390x844` mobile), the Inspector stacks above the main view and scrolls into view (respecting `prefers-reduced-motion`), with horizontal scroll containment confined to `.table-scroll` and zero page-level horizontal overflow.
 - **Spacing Rhythm:** Tight `8px`–`12px` gaps inside filter toolbars and form groups; generous `16px`–`24px` separation between primary workspace sections, with heading top spacing always exceeding bottom spacing.
 
 ## Elevation & Depth
-Flat tonal layering only. Hierarchy comes from `#101215` ground -> `#171a1f` panel -> `#20242b` interactive surface separated by `1px solid #2b303a` borders. No `box-shadow` glows, no hard offset shadows, and no cards nested inside cards.
+Flat tonal layering only. Hierarchy comes from `#101215` ground -> `#171a1f` panel -> `#20242b` interactive surface separated by `1px solid #2b303a` structural hairlines and `#68707e` interactive borders. No `box-shadow` glows, no hard offset shadows, and no cards nested inside cards. Interior sections such as `.empty-state`, `.catalog-results`, and `.chart-wrap` are flattened directly onto the panel or ground with `1px solid #2b303a` hairline dividers instead of nested bordered boxes.
 
 ## Shapes
-- **Small (`4px`):** Status badges, variant chips, and inline tag pills.
-- **Medium (`6px`):** Buttons, form inputs, select dropdowns, and tab buttons.
-- **Large (`8px`):** Primary workspace containers, Inspector panel, and status banners.
-- All corners use uniform full borders (`1px solid`); one-sided accent borders on rounded boxes are prohibited.
+- **Sharp (`0px`):** Flat underline workspace tabs (`.tab-btn`) and flattened hairline-separated interior sections (`.empty-state`, `.catalog-results`, `.chart-wrap`).
+- **Small (`4px`):** Status badges, variant chips, preset pills, and segmented tab buttons.
+- **Medium (`6px`):** Buttons, form inputs, select dropdowns, segmented control frames, and toast notifications.
+- **Large (`8px`):** Primary workspace containers, Inspector panel, and alert banners.
+- All enclosed boxes use uniform full `1px` borders; one-sided accent borders on rounded boxes are prohibited.
 
 ## Components
-- **Primary Button:** Orokin Gold `#e2a84b` fill, `#14110b` ink, `8px 14px` padding, `6px` radius. Hover shifts to `#ebb866` with zero dimension change; `:focus-visible` draws a `2px solid #f0ece4` outline with `2px` offset; `:disabled` dims to `0.55` opacity with `not-allowed` cursor.
-- **Secondary / Ghost Button:** `#20242b` fill (or transparent inside table rows), `1px solid #3c4351` border, `#f0ece4` ink, `8px 14px` padding, `6px` radius.
-- **Inputs & Selects:** `#101215` fill, `1px solid #3c4351` border, `#f0ece4` ink, `8px 12px` padding, `6px` radius, `min-height: 36px` (expanded to `42px` on coarse touch viewports).
-- **Data Tables:** Sticky `#20242b` headers, `10px 12px` cell padding, `tabular-nums` right-aligned numeric columns, hover highlight without layout shift, and keyboard-focusable rows (`Enter` / `Space` opens Inspector).
-- **Inspector Drawer:** Non-modal side panel displaying live Buy/Sell order tables (`/api/orders/{url_name}`) and an inline `<svg>` 90d/48h closed price & volume chart (`/api/stats/{url_name}`), dismissible with `Esc` or the close button.
+- **Primary Button:** Orokin Gold `#e2a84b` fill, `#14110b` ink, `min-height: 36px`, `8px 12px` padding, `6px` radius. Hover shifts to `#ebb866` with zero dimension change; `:focus-visible` draws a `2px solid #f0ece4` outline with `2px` offset; `:disabled` dims to `0.55` opacity with `not-allowed` cursor.
+- **Secondary / Ghost Button:** `#20242b` fill (or transparent for ghost/reset actions), `1px solid #68707e` border (`#2b303a` on ghost), `#f0ece4` ink, `min-height: 36px`, `8px 12px` padding, `6px` radius. Destructive delete actions (presets, logged trades, manual catalysts) use a 2-step inline `.btn-danger-confirm` confirmation (`Confirm?` in `#ec7a76` on `#2d1b1b`) rather than `window.confirm()`.
+- **Inputs & Selects:** `#101215` fill, `1px solid #68707e` border, `#f0ece4` ink, `8px 12px` padding, `6px` radius, `min-height: 36px`. Tag selectors across Spreads, Scanner, and Catalog share identical human-readable labels (`All Tags`, `Prime`, `Sets`, `Mods`, `Arcanes`, `Relics`, `Ayatan`).
+- **Segmented Controls:** `#101215` track framed with `1px solid #68707e` holding `4px`-radius `.segmented-btn` tabs (`#2b2418` fill, `#e2a84b` ink/border when active) with `ArrowLeft` / `ArrowRight` / `Home` / `End` keyboard navigation for **Valuations** calculators and **Scanner & Watchlist** sub-tabs.
+- **Data Tables:** Vertically bounded `.table-scroll` (`max-height: calc(100vh - 280px)`) with sticky `#20242b` headers (`z-index: 2`, `box-shadow: inset 0 -1px 0 #68707e`), `10px 12px` cell padding (`6px 8px` when Inspector is docked), `tabular-nums` right-aligned numeric columns, and non-destructive row selection. Row activation uses native focusable `<button class="item-title-btn">` controls (no `tr[tabindex="0"]` double tab stops) with `aria-current="true"` on the active item, while clicking anywhere on `tr.trade-row` opens the Inspector via mouse delegation.
+- **Inspector Drawer:** Non-modal `430px` side panel displaying uniform-height `.inspector-actions` (`Log Trade`, `Pin`, `Refresh Orders`, all `min-height: 36px`), a single-column vertically stacked Order Book (`Buy Bids` above `Sell Asks` inside `max-height: 220px` scrollable tables so `Plat` and `Copy` never clip), a hairline-separated Mod Rank-Upgrade Calculator when applicable, and an inline `<svg>` 90d/48h price & volume chart (`#565e6b` volume bars, `#b6afa4` dashed average, `#e2a84b` solid median line, `#e7b04f` catalyst markers). Dismissible with `Esc` or the close button, restoring focus to the triggering `.item-title-btn` or active panel heading.
+- **Toast Notification Queue:** Fixed bottom-right `.toast-region` (`20px` inset desktop, `16px` mobile) stacking up to 4 flat `#20242b` cards with `1px solid #68707e` border (`#172921`/`#46c484` for success, `#2d1b1b`/`#ec7a76` for error) and zero `box-shadow`. Uses `role="alert"` (`aria-live="assertive"`) for errors (persistent until dismissed) and `role="status"` (`aria-live="polite"`) with hover/focus-paused `4500ms` auto-dismiss for normal/success notices.
+- **Touch & Motion Accessibility:** Under `@media (pointer: coarse), (max-width: 720px)`, interactive buttons, tabs, segmented controls, inputs, selects, whisper copy buttons, preset pills, and toast dismiss buttons enforce `min-height: 44px` (`44px x 44px` minimum on icon-only/compact action buttons). Under `@media (prefers-reduced-motion: reduce)`, transitions, animations, and smooth scrolling are disabled.
 
 ## Do's and Don'ts
 ### Do:
 - **Do** align all platinum prices, spreads, ROI %, depths, and volumes with `font-variant-numeric: tabular-nums`.
-- **Do** keep all body text `>= 14px` and all functional labels, headers, and badges `>= 12px`.
+- **Do** keep all body text `>= 14px`, all functional labels, headers, and badges `>= 12px`, and interactive non-text borders `>= 3.0:1` contrast (`#68707e`).
 - **Do** surface explicit variant badges (`Rank 10`, `Radiant`, `2A / 2C`) and `Outlier` warnings inline with item names.
-- **Do** provide actionable recovery buttons inside every empty state and error banner.
+- **Do** use native `.item-title-btn` buttons with `aria-current="true"` for keyboard row activation, `44px` minimum touch targets on coarse/mobile pointers, and `@media (prefers-reduced-motion: reduce)` fallbacks.
+- **Do** provide filter-aware `"Reset Filters"` recovery buttons inside empty states and route transient status/error feedback to the bottom-right toast queue.
 
 ### Don't:
-- **Don't** nest bordered cards inside other bordered cards; use hairline dividers and whitespace inside panels.
+- **Don't** nest bordered cards inside other bordered cards; flatten `.empty-state`, `.catalog-results`, and `.chart-wrap` with hairline dividers (`#2b303a`) and whitespace inside panels.
+- **Don't** place `tabindex="0"` on `<tr class="trade-row">` when a native focusable `.item-title-btn` already lives in the row (avoid double tab stops).
 - **Don't** add kicker/eyebrow labels above headings, numbered section prefixes (`01 / 02`), gradient text, pulsing status dots, or emoji icons.
 - **Don't** use `Inter`, `Roboto`, `Space Grotesk`, or cyan/purple-on-dark palettes.
-- **Don't** open modal dialogs for inspecting orders or charts; use the inline/side Inspector.
+- **Don't** open modal dialogs for inspecting orders or charts or use `window.alert()` / `window.confirm()`; use the inline/side Inspector and 2-step inline delete confirmation.

@@ -32,6 +32,8 @@
 
   const state = {
     activeTab: "spreads",
+    activeScannerSubTab: "scanner",
+    selectedPresetId: null,
     staticMode: false,
     staticMeta: null,
     staticTrades: null,
@@ -78,10 +80,22 @@
       eventSource: null,
       refreshTimer: null,
     },
+    requests: {
+      spreads: { id: 0, ctrl: null },
+      arbitrage: { id: 0, ctrl: null },
+      valuations: { id: 0, ctrl: null },
+      inspectorOrders: { id: 0, ctrl: null },
+      inspectorStats: { id: 0, ctrl: null },
+      catalog: { id: 0, ctrl: null },
+      tradeAutocomplete: { id: 0, ctrl: null },
+    },
     expandedSets: new Set(),
     scanBusy: false,
+    scanAbortController: null,
+    scanTimer: null,
     inspector: {
       open: false,
+      triggerEl: null,
       urlName: null,
       itemName: null,
       rank: -1,
@@ -108,7 +122,7 @@
     healthRps: document.getElementById("health-rps"),
     healthCatalog: document.getElementById("health-catalog"),
     refreshCatalogBtn: document.getElementById("refresh-catalog-btn"),
-    globalStatus: document.getElementById("global-status"),
+    toastRegion: document.getElementById("toast-region"),
     workspaceLayout: document.getElementById("workspace-layout"),
 
     tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
@@ -117,12 +131,20 @@
     tabCountValuations: document.getElementById("tab-count-valuations"),
     tabCountTrades: document.getElementById("tab-count-trades"),
     tabCountWatchlist: document.getElementById("tab-count-watchlist"),
+    tabCountCatalysts: document.getElementById("tab-count-catalysts"),
 
     viewSpreads: document.getElementById("view-spreads"),
     viewArbitrage: document.getElementById("view-arbitrage"),
     viewValuations: document.getElementById("view-valuations"),
     viewTrades: document.getElementById("view-trades"),
     viewScanner: document.getElementById("view-scanner"),
+    viewCatalysts: document.getElementById("view-catalysts"),
+
+    subtabButtons: Array.from(document.querySelectorAll("[data-scanner-subtab]")),
+    subtabScanner: document.getElementById("subtab-scanner"),
+    subtabWatchlist: document.getElementById("subtab-watchlist"),
+    subviewScanner: document.getElementById("subview-scanner"),
+    subviewWatchlist: document.getElementById("subview-watchlist"),
 
     // Spreads
     spreadStatus: document.getElementById("spread-status"),
@@ -134,6 +156,9 @@
     spreadQuery: document.getElementById("spread-query"),
     spreadSort: document.getElementById("spread-sort"),
     spreadWatchlistOnly: document.getElementById("spread-watchlist-only"),
+    spreadFiltersToggle: document.getElementById("spread-filters-toggle"),
+    spreadFiltersReset: document.getElementById("spread-filters-reset"),
+    spreadAdvancedFilters: document.getElementById("spread-advanced-filters"),
     spreadsSummary: document.getElementById("spreads-summary"),
     exportSpreadsCsvBtn: document.getElementById("export-spreads-csv-btn"),
     exportSpreadsJsonBtn: document.getElementById("export-spreads-json-btn"),
@@ -157,6 +182,8 @@
     arbitrageTbody: document.getElementById("arbitrage-tbody"),
 
     // Valuations
+    valKindTabs: document.getElementById("val-kind-tabs"),
+    valKindButtons: Array.from(document.querySelectorAll("#val-kind-tabs [data-val-kind]")),
     valKind: document.getElementById("val-kind"),
     valStatus: document.getElementById("val-status"),
     valRarityField: document.getElementById("val-rarity-field"),
@@ -182,12 +209,15 @@
     tradeSumCount: document.getElementById("trade-sum-count"),
     tradeLogForm: document.getElementById("trade-log-form"),
     tradeUrlName: document.getElementById("trade-url-name"),
+    tradeItemDropdown: document.getElementById("trade-item-dropdown"),
+    tradeItemHint: document.getElementById("trade-item-hint"),
     tradeVariantLabel: document.getElementById("trade-variant-label"),
     tradeStrategy: document.getElementById("trade-strategy"),
     tradeBuyPlat: document.getElementById("trade-buy-plat"),
     tradeSellPlat: document.getElementById("trade-sell-plat"),
     tradeQuantity: document.getElementById("trade-quantity"),
     tradeNotes: document.getElementById("trade-notes"),
+    tradeFormPreview: document.getElementById("trade-form-preview"),
     tradesEmpty: document.getElementById("trades-empty"),
     tradesTableWrap: document.getElementById("trades-table-wrap"),
     tradeLogTbody: document.getElementById("trade-log-tbody"),
@@ -216,6 +246,7 @@
     scanEtaDetail: document.getElementById("scan-eta-detail"),
     runScanBtn: document.getElementById("run-scan-btn"),
     runScanLabel: document.getElementById("run-scan-label"),
+    cancelScanBtn: document.getElementById("cancel-scan-btn"),
 
     scanReport: document.getElementById("scan-report"),
     reportDuration: document.getElementById("report-duration"),
@@ -241,7 +272,6 @@
     watchlistTbody: document.getElementById("watchlist-tbody"),
 
     // Catalysts
-    catalystsPanel: document.getElementById("catalysts-panel"),
     catalystsSummaryBadge: document.getElementById("catalysts-summary-badge"),
     catalystsStatus: document.getElementById("catalysts-status"),
     syncCatalystsBtn: document.getElementById("sync-catalysts-btn"),
@@ -348,11 +378,140 @@
     return t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
   }
 
-  function setStatus(msg, tone = "normal") {
-    els.globalStatus.textContent = msg || "";
-    els.globalStatus.classList.remove("is-error", "is-success");
-    if (tone === "error") els.globalStatus.classList.add("is-error");
-    if (tone === "success") els.globalStatus.classList.add("is-success");
+  function prefersReducedMotion() {
+    return (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  }
+
+  function beginRequest(key) {
+    const slot = state.requests[key];
+    if (slot.ctrl) {
+      slot.ctrl.abort();
+    }
+    slot.id += 1;
+    const ctrl = new AbortController();
+    slot.ctrl = ctrl;
+    return { id: slot.id, signal: ctrl.signal };
+  }
+
+  function isCurrentRequest(key, id) {
+    return state.requests[key]?.id === id;
+  }
+
+  function abortRequest(key) {
+    const slot = state.requests[key];
+    if (!slot) return;
+    if (slot.ctrl) {
+      slot.ctrl.abort();
+      slot.ctrl = null;
+    }
+    slot.id += 1;
+  }
+
+  const toastCleanupFns = new WeakMap();
+
+  function removeToast(toast) {
+    if (!toast) return;
+    const cleanup = toastCleanupFns.get(toast);
+    if (cleanup) cleanup();
+    if (toast.isConnected) toast.remove();
+  }
+
+  function setStatus(msg, tone = "normal", options = {}) {
+    const text = String(msg || "").trim();
+    if (!text || !els.toastRegion) return;
+
+    const safeTone = tone === "error" ? "error" : tone === "success" ? "success" : "normal";
+    const lastToast = els.toastRegion.lastElementChild;
+    if (lastToast && lastToast.dataset.msg === text && lastToast.dataset.tone === safeTone) {
+      return;
+    }
+
+    while (els.toastRegion.children.length >= 4) {
+      const oldestNonError = Array.from(els.toastRegion.children).find(
+        (el) => el.dataset.tone !== "error"
+      );
+      removeToast(oldestNonError || els.toastRegion.firstElementChild);
+    }
+
+    const toast = document.createElement("div");
+    toast.className = `toast is-${safeTone}`;
+    toast.setAttribute("role", safeTone === "error" ? "alert" : "status");
+    toast.setAttribute("aria-live", safeTone === "error" ? "assertive" : "polite");
+    toast.dataset.msg = text;
+    toast.dataset.tone = safeTone;
+
+    const msgEl = document.createElement("p");
+    msgEl.className = "toast-msg";
+    msgEl.textContent = text;
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "toast-close";
+    closeBtn.setAttribute("aria-label", "Dismiss notification");
+    closeBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" /></svg>`;
+
+    toast.appendChild(msgEl);
+    toast.appendChild(closeBtn);
+
+    let durationMs = null;
+    if (typeof options.durationMs === "number" && Number.isFinite(options.durationMs) && options.durationMs >= 0) {
+      durationMs = options.durationMs;
+    } else if (safeTone !== "error") {
+      durationMs = 4500;
+    }
+
+    let timerId = null;
+    let remaining = durationMs ?? 0;
+    let startedAt = 0;
+    let paused = false;
+
+    const dismiss = () => removeToast(toast);
+
+    const startTimer = () => {
+      if (durationMs === null) return;
+      clearTimeout(timerId);
+      startedAt = Date.now();
+      timerId = setTimeout(dismiss, remaining);
+    };
+
+    const pauseTimer = () => {
+      if (durationMs === null || paused || timerId === null) return;
+      clearTimeout(timerId);
+      timerId = null;
+      remaining = Math.max(0, remaining - (Date.now() - startedAt));
+      paused = true;
+    };
+
+    const resumeTimer = () => {
+      if (durationMs === null || !paused) return;
+      paused = false;
+      if (remaining <= 0) dismiss();
+      else startTimer();
+    };
+
+    toastCleanupFns.set(toast, () => {
+      clearTimeout(timerId);
+      timerId = null;
+    });
+
+    closeBtn.addEventListener("click", dismiss);
+    if (durationMs !== null) {
+      toast.addEventListener("mouseenter", pauseTimer);
+      toast.addEventListener("mouseleave", resumeTimer);
+      toast.addEventListener("focusin", pauseTimer);
+      toast.addEventListener("focusout", (e) => {
+        if (!toast.contains(e.relatedTarget)) {
+          resumeTimer();
+        }
+      });
+      startTimer();
+    }
+
+    els.toastRegion.appendChild(toast);
   }
 
   async function apiJson(url, opts = {}) {
@@ -681,6 +840,7 @@
     els.liveStreamPill.classList.remove("is-connected", "is-connecting", "is-error");
 
     els.runScanBtn.disabled = true;
+    els.cancelScanBtn.hidden = true;
     els.runScanLabel.textContent = "Static Snapshot (Read-Only)";
     els.scanEtaBadge.textContent = "GitHub Pages Snapshot";
     els.scanEtaDetail.textContent =
@@ -773,7 +933,26 @@
   }
 
   // Tabs
-  function switchTab(tabName) {
+  function switchScannerSubTab(subName) {
+    const target = subName === "watchlist" ? "watchlist" : "scanner";
+    state.activeScannerSubTab = target;
+    for (const btn of els.subtabButtons) {
+      const active = btn.dataset.scannerSubtab === target;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+      btn.setAttribute("tabindex", active ? "0" : "-1");
+    }
+    if (els.subviewScanner) els.subviewScanner.hidden = target !== "scanner";
+    if (els.subviewWatchlist) els.subviewWatchlist.hidden = target !== "watchlist";
+    if (target === "watchlist") {
+      loadWatchlist();
+    } else {
+      loadPresets();
+      updateScanEta();
+    }
+  }
+
+  function switchTab(tabName, scannerSubTab = null) {
     state.activeTab = tabName;
     for (const btn of els.tabButtons) {
       const active = btn.dataset.tab === tabName;
@@ -786,16 +965,21 @@
     els.viewValuations.hidden = tabName !== "valuations";
     els.viewTrades.hidden = tabName !== "trades";
     els.viewScanner.hidden = tabName !== "scanner";
+    els.viewCatalysts.hidden = tabName !== "catalysts";
 
     if (tabName === "spreads") loadSpreads();
     if (tabName === "arbitrage") loadArbitrage();
     if (tabName === "valuations") loadValuations();
     if (tabName === "trades") loadTradeLog();
     if (tabName === "scanner") {
-      loadWatchlist();
-      loadPresets();
+      const targetSub = scannerSubTab || state.activeScannerSubTab || "scanner";
+      switchScannerSubTab(targetSub);
+      if (targetSub === "scanner") {
+        loadWatchlist();
+      }
+    }
+    if (tabName === "catalysts") {
       loadCatalysts();
-      updateScanEta();
     }
   }
 
@@ -835,7 +1019,7 @@
         const typeLabel = item.is_set ? "Prime Set" : item.category || "Item";
         const badgeCls = item.is_set ? "badge badge-accent" : "badge";
         return `
-          <tr class="trade-row" tabindex="0" data-url="${esc(item.url_name)}" data-name="${esc(displayName)}">
+          <tr class="trade-row" data-url="${esc(item.url_name)}" data-name="${esc(displayName)}">
             <td>
               <div class="item-cell">
                 <div class="item-name-line">
@@ -857,10 +1041,18 @@
         `;
       })
       .join("");
+    syncSelectedTableRows();
   }
 
   async function toggleWatchlistPin(urlName, category = "custom") {
     const pinned = state.watchlistMap.has(urlName);
+    const focusedPinUrl =
+      document.activeElement &&
+      document.activeElement.dataset &&
+      (document.activeElement.dataset.pinUrl || document.activeElement.dataset.unpinUrl)
+        ? document.activeElement.dataset.pinUrl || document.activeElement.dataset.unpinUrl
+        : null;
+    const focusedOnInspectorPin = document.activeElement === els.inspectorPinBtn;
     try {
       if (state.staticMode) {
         const pins = readStaticPins();
@@ -892,10 +1084,19 @@
         setStatus(`Pinned ${urlName} to watchlist.`, "success");
       }
       await loadWatchlist();
-      if (state.activeTab === "spreads") loadSpreads();
-      if (state.activeTab === "arbitrage") loadArbitrage();
-      if (state.activeTab === "valuations") loadValuations();
+      if (state.activeTab === "spreads") await loadSpreads();
+      if (state.activeTab === "arbitrage") await loadArbitrage();
+      if (state.activeTab === "valuations") await loadValuations();
       if (els.catalogSearchInput.value.trim()) await searchCatalog();
+      if (focusedOnInspectorPin && els.inspectorPinBtn) {
+        els.inspectorPinBtn.focus({ preventScroll: true });
+      } else if (focusedPinUrl) {
+        const safeUrl = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(focusedPinUrl) : focusedPinUrl;
+        const restoreBtn = document.querySelector(
+          `[data-pin-url="${safeUrl}"], [data-unpin-url="${safeUrl}"]`
+        );
+        if (restoreBtn) restoreBtn.focus({ preventScroll: true });
+      }
     } catch (err) {
       setStatus(`Watchlist update failed: ${err.message}`, "error");
     }
@@ -1206,9 +1407,156 @@
     return filtered.slice(0, 50);
   }
 
+  function parseOptRowNum(val) {
+    return val !== undefined && val !== "" ? Number(val) : null;
+  }
+
+  function isInspectorRowMatch(row, compareVariant) {
+    if (!state.inspector.open || !state.inspector.urlName) return false;
+    if (row.dataset.url !== state.inspector.urlName) return false;
+    if (!compareVariant) return true;
+    const rowRank = row.dataset.rank !== undefined && row.dataset.rank !== "" ? Number(row.dataset.rank) : -1;
+    const rowSubtype = row.dataset.subtype || null;
+    const rowAmber = parseOptRowNum(row.dataset.amber);
+    const rowCyan = parseOptRowNum(row.dataset.cyan);
+    return (
+      rowRank === state.inspector.rank &&
+      rowSubtype === (state.inspector.subtype ?? null) &&
+      rowAmber === state.inspector.amberStars &&
+      rowCyan === state.inspector.cyanStars
+    );
+  }
+
+  function syncSelectedTableRows() {
+    const variantRows = document.querySelectorAll("tr[data-spread-inspect], tr[data-val-inspect]");
+    for (const row of variantRows) {
+      const selected = isInspectorRowMatch(row, true);
+      row.classList.toggle("is-selected", selected);
+      const titleBtn = row.querySelector(".item-title-btn");
+      if (titleBtn) {
+        if (selected) titleBtn.setAttribute("aria-current", "true");
+        else titleBtn.removeAttribute("aria-current");
+      }
+    }
+    const slugRows = document.querySelectorAll(
+      "tr[data-arb-inspect], tr[data-trade-inspect], #watchlist-tbody tr[data-url]"
+    );
+    for (const row of slugRows) {
+      const selected = isInspectorRowMatch(row, false);
+      row.classList.toggle("is-selected", selected);
+      const titleBtn = row.querySelector(".item-title-btn");
+      if (titleBtn) {
+        if (selected) titleBtn.setAttribute("aria-current", "true");
+        else titleBtn.removeAttribute("aria-current");
+      }
+    }
+  }
+
+  function updateTableEmptyState(
+    emptyEl,
+    { activeFilters, filteredHeading, staticHeading, staticDesc, defaultHeading, defaultDesc, resetAction }
+  ) {
+    const heading = emptyEl.querySelector("h3");
+    const desc = emptyEl.querySelector("p");
+    const actions = emptyEl.querySelector(".empty-actions");
+    const resetBtn = emptyEl.querySelector(`[data-action="${resetAction}"]`);
+    const defaultBtns = actions
+      ? Array.from(actions.children).filter((b) => b.dataset.action !== resetAction)
+      : [];
+
+    if (activeFilters) {
+      if (heading) heading.textContent = filteredHeading;
+      if (desc) desc.textContent = "Adjust or reset your active filters to see cached opportunities.";
+      if (actions) actions.hidden = false;
+      if (resetBtn) resetBtn.hidden = false;
+      for (const b of defaultBtns) b.hidden = true;
+    } else if (state.staticMode) {
+      if (heading) heading.textContent = staticHeading;
+      if (desc) desc.textContent = staticDesc;
+      if (actions) actions.hidden = true;
+      if (resetBtn) resetBtn.hidden = true;
+    } else {
+      if (heading) heading.textContent = defaultHeading;
+      if (desc) desc.textContent = defaultDesc;
+      if (actions) actions.hidden = false;
+      if (resetBtn) resetBtn.hidden = true;
+      for (const b of defaultBtns) b.hidden = false;
+    }
+  }
+
+  function renderWatchCell(urlName, category = "custom", itemName = "") {
+    const pinned = state.watchlistMap.has(urlName);
+    const labelName = itemName || urlName;
+    return `
+      <td class="col-action">
+        <button
+          type="button"
+          class="btn btn-sm ${pinned ? "btn-pinned" : "btn-ghost"}"
+          data-pin-url="${esc(urlName)}"
+          data-pin-category="${esc(category)}"
+          aria-label="${esc(pinned ? `Remove ${labelName} from watchlist` : `Pin ${labelName} to watchlist`)}"
+        >
+          ${pinIconSvg(pinned)}
+          <span>${pinned ? "Pinned" : "Pin"}</span>
+        </button>
+      </td>
+    `;
+  }
+
   // Spreads
+  function countActiveSecondarySpreadFilters() {
+    let count = 0;
+    if (els.spreadQty.value !== "1") count += 1;
+    if (Number(els.spreadMinProfit.value === "" ? 0 : els.spreadMinProfit.value) !== 1) count += 1;
+    if (Number(els.spreadMinRoi.value === "" ? 0 : els.spreadMinRoi.value) !== 0) count += 1;
+    if (Number(els.spreadMinOrders.value === "" ? 1 : els.spreadMinOrders.value) !== 1) count += 1;
+    if (els.spreadTag.value !== "") count += 1;
+    return count;
+  }
+
+  function hasActiveSpreadFilters() {
+    return (
+      els.spreadStatus.value !== "ingame" ||
+      els.spreadQty.value !== "1" ||
+      Number(els.spreadMinProfit.value === "" ? 0 : els.spreadMinProfit.value) !== 1 ||
+      Number(els.spreadMinRoi.value === "" ? 0 : els.spreadMinRoi.value) !== 0 ||
+      Number(els.spreadMinOrders.value === "" ? 1 : els.spreadMinOrders.value) !== 1 ||
+      els.spreadTag.value !== "" ||
+      els.spreadQuery.value.trim() !== "" ||
+      els.spreadWatchlistOnly.checked
+    );
+  }
+
+  function updateSpreadFilterBadge() {
+    const n = countActiveSecondarySpreadFilters();
+    if (els.spreadFiltersToggle) {
+      els.spreadFiltersToggle.textContent = n > 0 ? `Filters (${n})` : "Filters";
+    }
+    if (els.spreadFiltersReset) {
+      els.spreadFiltersReset.hidden = !hasActiveSpreadFilters();
+    }
+  }
+
+  function resetSpreadFilters() {
+    els.spreadStatus.value = "ingame";
+    els.spreadSort.value = "profit";
+    els.spreadQty.value = "1";
+    els.spreadMinProfit.value = "1";
+    els.spreadMinRoi.value = "0";
+    els.spreadMinOrders.value = "1";
+    els.spreadTag.value = "";
+    els.spreadQuery.value = "";
+    els.spreadWatchlistOnly.checked = false;
+    updateSpreadFilterBadge();
+    loadSpreads();
+  }
+
   async function loadSpreads() {
+    updateSpreadFilterBadge();
     if (state.staticMode) {
+      abortRequest("spreads");
+      els.spreadsTableWrap.classList.remove("is-loading");
+      els.spreadsTableWrap.removeAttribute("aria-busy");
       state.spreads = filterStaticSpreads();
       els.tabCountSpreads.textContent = String(state.spreads.length);
       const qty = Math.max(1, Number(els.spreadQty.value || 1));
@@ -1218,6 +1566,10 @@
       renderSpreads();
       return;
     }
+
+    const { id, signal } = beginRequest("spreads");
+    els.spreadsTableWrap.classList.add("is-loading");
+    els.spreadsTableWrap.setAttribute("aria-busy", "true");
 
     const qs = new URLSearchParams({
       status: els.spreadStatus.value,
@@ -1233,7 +1585,8 @@
     });
 
     try {
-      const data = await apiJson(apiUrl(`./api/trades/spreads?${qs}`));
+      const data = await apiJson(apiUrl(`./api/trades/spreads?${qs}`), { signal });
+      if (!isCurrentRequest("spreads", id)) return;
       state.spreads = Array.isArray(data.opportunities) ? data.opportunities : [];
       els.tabCountSpreads.textContent = String(state.spreads.length);
       const qty = Math.max(1, Number(els.spreadQty.value || 1));
@@ -1242,7 +1595,14 @@
       })`;
       renderSpreads();
     } catch (err) {
+      if (err?.name === "AbortError") return;
+      if (!isCurrentRequest("spreads", id)) return;
       setStatus(`Failed to load spread flips: ${err.message}`, "error");
+    } finally {
+      if (isCurrentRequest("spreads", id)) {
+        els.spreadsTableWrap.classList.remove("is-loading");
+        els.spreadsTableWrap.removeAttribute("aria-busy");
+      }
     }
   }
 
@@ -1252,14 +1612,16 @@
     els.spreadsTableWrap.hidden = !hasRows;
     if (!hasRows) {
       els.spreadsTbody.innerHTML = "";
-      if (state.staticMode) {
-        const heading = els.spreadsEmpty.querySelector("h3");
-        const desc = els.spreadsEmpty.querySelector("p");
-        const actions = els.spreadsEmpty.querySelector(".empty-actions");
-        if (heading) heading.textContent = "No spread opportunities match these filters";
-        if (desc) desc.textContent = "Try lowering Min Profit, reducing Qty, or switching Trader Status.";
-        if (actions) actions.hidden = true;
-      }
+      updateTableEmptyState(els.spreadsEmpty, {
+        activeFilters: hasActiveSpreadFilters(),
+        filteredHeading: "No opportunities match your current filters",
+        staticHeading: "No entries available in this static snapshot",
+        staticDesc: "This static snapshot does not contain spread opportunities for the default scope.",
+        defaultHeading: "No spread opportunities cached yet",
+        defaultDesc:
+          "Local trade rankings are computed from cached warframe.market order books without background polling. Start with a quick catalog refresh or scan your first Prime set batch.",
+        resetAction: "reset-spread-filters",
+      });
       return;
     }
 
@@ -1268,11 +1630,6 @@
     els.spreadsTbody.innerHTML = state.spreads
       .map((op) => {
         const pinned = state.watchlistMap.has(op.url_name);
-        const selected =
-          state.inspector.open &&
-          state.inspector.urlName === op.url_name &&
-          state.inspector.rank === Number(op.rank ?? -1) &&
-          (state.inspector.subtype ?? null) === (op.subtype ?? null);
 
         const variantBadge = op.variant_label
           ? `<span class="badge badge-accent">${esc(op.variant_label)}</span>`
@@ -1298,12 +1655,8 @@
 
         const execCls = execVal > 0 ? "val-profit" : execVal < 0 ? "val-loss" : "val-muted";
         const volText = op.volume_48h !== null && op.volume_48h !== undefined ? fmtNum(op.volume_48h) : "n/a";
-        const avg90Text =
-          op.avg_price_90d !== null && op.avg_price_90d !== undefined
-            ? `${fmtNum(op.avg_price_90d, 1)}p`
-            : "n/a";
+        const avg90 = op.avg_price_90d;
         const vs90 = op.price_vs_90d_pct;
-        const vs90Text = fmtPct(vs90, true);
         const vs90Cls =
           vs90 !== null && vs90 !== undefined
             ? Number(vs90) <= -10
@@ -1312,11 +1665,19 @@
               ? "val-loss"
               : ""
             : "val-muted";
+        let avg90Summary = "";
+        if (avg90 !== null && avg90 !== undefined) {
+          const avg90Str = `${fmtNum(avg90, 1)}p`;
+          if (vs90 !== null && vs90 !== undefined) {
+            avg90Summary = ` · 90d ${esc(avg90Str)} (<span class="${vs90Cls}">${esc(fmtPct(vs90, true))}</span>)`;
+          } else {
+            avg90Summary = ` · 90d ${esc(avg90Str)}`;
+          }
+        }
 
         return `
           <tr
-            class="trade-row ${selected ? "is-selected" : ""}"
-            tabindex="0"
+            class="trade-row"
             data-spread-inspect="true"
             data-url="${esc(op.url_name)}"
             data-name="${esc(op.item_name)}"
@@ -1334,24 +1695,24 @@
                   ${outlierBadge}
                   ${recurrenceBadges}
                 </div>
-                <span class="item-slug-line">${esc(op.url_name)}</span>
+                <span class="item-slug-line">${esc(op.url_name)}${avg90Summary}</span>
               </div>
             </td>
-            <td class="num tabular">${esc(fmtPlat(op.best_buy))}</td>
-            <td class="num tabular">${esc(fmtPlat(op.best_sell))}</td>
-            <td class="num tabular val-profit">${esc(fmtSignedPlat(spreadVal))}${slipNote}</td>
-            <td class="num tabular ${execCls}">${esc(fmtSignedPlat(execVal))}</td>
+            <td class="num tabular">${esc(fmtPlat(op.best_buy))}<span class="sub-cell-note tabular">Ask ${esc(
+          fmtPlat(op.best_sell)
+        )}</span></td>
+            <td class="num tabular val-profit">${esc(fmtSignedPlat(spreadVal))}${slipNote}<span class="sub-cell-note tabular ${execCls}">Exec ${esc(
+          fmtSignedPlat(execVal)
+        )}</span></td>
             <td class="num tabular val-profit">${esc(fmtPct(roiVal))}</td>
             <td class="num tabular">${esc(op.buy_order_count)} / ${esc(op.sell_order_count)}</td>
             <td class="num tabular">${esc(volText)}</td>
-            <td class="num tabular">${esc(avg90Text)}</td>
-            <td class="num tabular ${vs90Cls}">${esc(vs90Text)}</td>
             <td class="col-action">
               <button
                 type="button"
                 class="btn btn-sm ${pinned ? "btn-pinned" : "btn-ghost"}"
                 data-pin-url="${esc(op.url_name)}"
-                aria-label="${pinned ? "Remove from watchlist" : "Pin to watchlist"}"
+                aria-label="${esc(pinned ? `Remove ${op.item_name} from watchlist` : `Pin ${op.item_name} to watchlist`)}"
               >
                 ${pinIconSvg(pinned)}
                 <span>${pinned ? "Pinned" : "Pin"}</span>
@@ -1361,6 +1722,7 @@
         `;
       })
       .join("");
+    syncSelectedTableRows();
   }
 
   function filterStaticArbitrage() {
@@ -1431,14 +1793,43 @@
   }
 
   // Arbitrage
+  function hasActiveArbitrageFilters() {
+    return (
+      els.arbStatus.value !== "ingame" ||
+      Number(els.arbMinProfit.value === "" ? 0 : els.arbMinProfit.value) !== 1 ||
+      Number(els.arbMinRoi.value === "" ? 0 : els.arbMinRoi.value) !== 0 ||
+      els.arbQuery.value.trim() !== "" ||
+      els.arbWatchlistOnly.checked ||
+      els.arbIncludeIncomplete.checked
+    );
+  }
+
+  function resetArbitrageFilters() {
+    els.arbStatus.value = "ingame";
+    els.arbMinProfit.value = "1";
+    els.arbMinRoi.value = "0";
+    els.arbQuery.value = "";
+    els.arbSort.value = "profit";
+    els.arbIncludeIncomplete.checked = false;
+    els.arbWatchlistOnly.checked = false;
+    loadArbitrage();
+  }
+
   async function loadArbitrage() {
     if (state.staticMode) {
+      abortRequest("arbitrage");
+      els.arbitrageTableWrap.classList.remove("is-loading");
+      els.arbitrageTableWrap.removeAttribute("aria-busy");
       state.arbitrage = filterStaticArbitrage();
       els.tabCountArbitrage.textContent = String(state.arbitrage.length);
       els.arbitrageSummary.textContent = `${state.arbitrage.length} sets (${els.arbStatus.value})`;
       renderArbitrage();
       return;
     }
+
+    const { id, signal } = beginRequest("arbitrage");
+    els.arbitrageTableWrap.classList.add("is-loading");
+    els.arbitrageTableWrap.setAttribute("aria-busy", "true");
 
     const qs = new URLSearchParams({
       status: els.arbStatus.value,
@@ -1452,13 +1843,21 @@
     });
 
     try {
-      const data = await apiJson(apiUrl(`./api/trades/arbitrage?${qs}`));
+      const data = await apiJson(apiUrl(`./api/trades/arbitrage?${qs}`), { signal });
+      if (!isCurrentRequest("arbitrage", id)) return;
       state.arbitrage = Array.isArray(data.opportunities) ? data.opportunities : [];
       els.tabCountArbitrage.textContent = String(state.arbitrage.length);
       els.arbitrageSummary.textContent = `${state.arbitrage.length} sets (${data.status || els.arbStatus.value})`;
       renderArbitrage();
     } catch (err) {
+      if (err?.name === "AbortError") return;
+      if (!isCurrentRequest("arbitrage", id)) return;
       setStatus(`Failed to load Prime set arbitrage: ${err.message}`, "error");
+    } finally {
+      if (isCurrentRequest("arbitrage", id)) {
+        els.arbitrageTableWrap.classList.remove("is-loading");
+        els.arbitrageTableWrap.removeAttribute("aria-busy");
+      }
     }
   }
 
@@ -1468,14 +1867,16 @@
     els.arbitrageTableWrap.hidden = !hasRows;
     if (!hasRows) {
       els.arbitrageTbody.innerHTML = "";
-      if (state.staticMode) {
-        const heading = els.arbitrageEmpty.querySelector("h3");
-        const desc = els.arbitrageEmpty.querySelector("p");
-        const actions = els.arbitrageEmpty.querySelector(".empty-actions");
-        if (heading) heading.textContent = "No Prime set arbitrage routes match these filters";
-        if (desc) desc.textContent = "Try lowering Min Profit, enabling Include incomplete, or switching Trader Status.";
-        if (actions) actions.hidden = true;
-      }
+      updateTableEmptyState(els.arbitrageEmpty, {
+        activeFilters: hasActiveArbitrageFilters(),
+        filteredHeading: "No Prime set arbitrage routes match your current filters",
+        staticHeading: "No entries available in this static snapshot",
+        staticDesc: "This static snapshot does not contain Prime set arbitrage routes for the default scope.",
+        defaultHeading: "No Prime set arbitrage routes match",
+        defaultDesc:
+          "Arbitrage requires cached recipes and live order books for both the set and every constituent part. Scan a batch of Prime sets with part expansion enabled.",
+        resetAction: "reset-arb-filters",
+      });
       return;
     }
 
@@ -1483,7 +1884,6 @@
     for (const op of state.arbitrage) {
       const pinned = state.watchlistMap.has(op.set_url_name);
       const expanded = state.expandedSets.has(op.set_url_name);
-      const selected = state.inspector.open && state.inspector.urlName === op.set_url_name;
 
       const missingBadge = !op.complete
         ? `<span class="badge badge-loss">${esc(op.missing_parts.length)} missing</span>`
@@ -1500,8 +1900,7 @@
 
       rowsHtml.push(`
         <tr
-          class="trade-row ${selected ? "is-selected" : ""}"
-          tabindex="0"
+          class="trade-row"
           data-arb-inspect="true"
           data-url="${esc(op.set_url_name)}"
           data-name="${esc(op.set_name)}"
@@ -1540,7 +1939,7 @@
               class="btn btn-sm ${pinned ? "btn-pinned" : "btn-ghost"}"
               data-pin-url="${esc(op.set_url_name)}"
               data-pin-category="prime_set"
-              aria-label="${pinned ? "Remove from watchlist" : "Pin to watchlist"}"
+              aria-label="${esc(pinned ? `Remove ${op.set_name} from watchlist` : `Pin ${op.set_name} to watchlist`)}"
             >
               ${pinIconSvg(pinned)}
               <span>${pinned ? "Pinned" : "Pin"}</span>
@@ -1591,6 +1990,7 @@
     }
 
     els.arbitrageTbody.innerHTML = rowsHtml.join("");
+    syncSelectedTableRows();
   }
 
   // P1.3 Trade CSV / JSON Exports
@@ -1669,7 +2069,42 @@
     els.valRarityField.hidden = !isRank;
     els.valMinProfitField.hidden = !isRank;
     els.valEndoCostField.hidden = !isRank;
-    els.valWatchlistWrap.hidden = !isRank;
+  }
+
+  function hasActiveValuationFilters(kind) {
+    return (
+      els.valStatus.value !== "ingame" ||
+      els.valQuery.value.trim() !== "" ||
+      els.valWatchlistOnly.checked ||
+      (kind === "rank_upgrades" &&
+        (els.valRarity.value !== "" ||
+          Number(els.valMinProfit.value === "" ? 0 : els.valMinProfit.value) !== 1 ||
+          Number(els.valEndoCost.value === "" ? 0 : els.valEndoCost.value) !== 0))
+    );
+  }
+
+  function resetValuationFilters() {
+    els.valStatus.value = "ingame";
+    els.valRarity.value = "";
+    els.valMinProfit.value = "1";
+    els.valEndoCost.value = "0";
+    els.valQuery.value = "";
+    els.valWatchlistOnly.checked = false;
+    syncValuationFields();
+    loadValuations();
+  }
+
+  function selectValuationKind(kind, focusBtn = false) {
+    els.valKind.value = kind;
+    for (const btn of els.valKindButtons) {
+      const active = btn.dataset.valKind === kind;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+      btn.setAttribute("tabindex", active ? "0" : "-1");
+      if (active && focusBtn) btn.focus();
+    }
+    syncValuationFields();
+    loadValuations();
   }
 
   async function loadValuations() {
@@ -1677,32 +2112,85 @@
     const kind = els.valKind.value || "ducats";
     const status = els.valStatus.value || "ingame";
     const q = els.valQuery.value.trim().toLowerCase();
+    const wlOnly = els.valWatchlistOnly.checked;
+
+    if (state.staticMode) {
+      abortRequest("valuations");
+      els.valuationsTableWrap.classList.remove("is-loading");
+      els.valuationsTableWrap.removeAttribute("aria-busy");
+      const scopeData = state.staticTrades?.[status] || {};
+      let rows = [];
+      if (kind === "ducats") rows = Array.isArray(scopeData.ducats) ? scopeData.ducats : [];
+      else if (kind === "endo") rows = Array.isArray(scopeData.endo) ? scopeData.endo : [];
+      else if (kind === "relics") rows = Array.isArray(scopeData.relics) ? scopeData.relics : [];
+      else if (kind === "rank_upgrades") {
+        const endoCost = Math.max(0, Number(els.valEndoCost.value || 0));
+        const minProfit = Number(els.valMinProfit.value || 0);
+        const rarity = els.valRarity.value;
+        const base = Array.isArray(scopeData.rank_upgrades) ? scopeData.rank_upgrades : [];
+        rows = base
+          .map((r) => {
+            const netMargin =
+              Number(r.gross_margin_plat) - (Number(r.endo_cost || 0) / 1000) * endoCost;
+            return { ...r, net_margin_plat: netMargin };
+          })
+          .filter((r) => {
+            if (rarity && r.rarity !== rarity) return false;
+            if (r.net_margin_plat < minProfit) return false;
+            return true;
+          });
+      }
+      if (wlOnly) {
+        rows = rows.filter((r) => state.watchlistMap.has(r.url_name));
+      }
+      if (q) {
+        rows = rows.filter(
+          (r) =>
+            String(r.item_name || "").toLowerCase().includes(q) ||
+            String(r.url_name || "").toLowerCase().includes(q)
+        );
+      }
+
+      state.valuations = rows;
+      els.tabCountValuations.textContent = String(rows.length);
+      els.valuationsSummary.textContent = `${rows.length} entries (${status})`;
+      renderValuations(kind);
+      return;
+    }
+
+    const { id, signal } = beginRequest("valuations");
+    els.valuationsTableWrap.classList.add("is-loading");
+    els.valuationsTableWrap.setAttribute("aria-busy", "true");
 
     try {
       let rows = [];
-      if (state.staticMode) {
-        const scopeData = state.staticTrades?.[status] || {};
-        if (kind === "ducats") rows = Array.isArray(scopeData.ducats) ? scopeData.ducats : [];
-        else if (kind === "endo") rows = Array.isArray(scopeData.endo) ? scopeData.endo : [];
-        else if (kind === "relics") rows = Array.isArray(scopeData.relics) ? scopeData.relics : [];
-        else if (kind === "rank_upgrades") {
-          const endoCost = Math.max(0, Number(els.valEndoCost.value || 0));
-          const minProfit = Number(els.valMinProfit.value || 0);
-          const rarity = els.valRarity.value;
-          const wlOnly = els.valWatchlistOnly.checked;
-          const base = Array.isArray(scopeData.rank_upgrades) ? scopeData.rank_upgrades : [];
-          rows = base
-            .map((r) => {
-              const netMargin =
-                Number(r.gross_margin_plat) - (Number(r.endo_cost || 0) / 1000) * endoCost;
-              return { ...r, net_margin_plat: netMargin };
-            })
-            .filter((r) => {
-              if (wlOnly && !state.watchlistMap.has(r.url_name)) return false;
-              if (rarity && r.rarity !== rarity) return false;
-              if (r.net_margin_plat < minProfit) return false;
-              return true;
-            });
+      if (kind === "rank_upgrades") {
+        const qs = new URLSearchParams({
+          status,
+          min_profit: els.valMinProfit.value || "0",
+          endo_plat_per_1k: els.valEndoCost.value || "0",
+          rarity: els.valRarity.value,
+          q: els.valQuery.value.trim(),
+          watchlist_only: wlOnly ? "true" : "false",
+          limit: "50",
+        });
+        const data = await apiJson(apiUrl(`./api/trades/rank-upgrades?${qs}`), { signal });
+        if (!isCurrentRequest("valuations", id)) return;
+        rows = Array.isArray(data.opportunities) ? data.opportunities : [];
+      } else {
+        const qs = new URLSearchParams({ status, limit: "500" });
+        const data = await apiJson(apiUrl(`./api/analytics/${kind}?${qs}`), { signal });
+        if (!isCurrentRequest("valuations", id)) return;
+        const allRows = Array.isArray(data.entries) ? data.entries : [];
+        if (!state.analyticsCache[status]) {
+          state.analyticsCache[status] = { ducats: null, endo: null, relics: null };
+        }
+        if (kind === "ducats" || kind === "endo" || kind === "relics") {
+          state.analyticsCache[status][kind] = allRows;
+        }
+        rows = allRows;
+        if (wlOnly) {
+          rows = rows.filter((r) => state.watchlistMap.has(r.url_name));
         }
         if (q) {
           rows = rows.filter(
@@ -1711,37 +2199,6 @@
               String(r.url_name || "").toLowerCase().includes(q)
           );
         }
-      } else {
-        if (kind === "rank_upgrades") {
-          const qs = new URLSearchParams({
-            status,
-            min_profit: els.valMinProfit.value || "0",
-            endo_plat_per_1k: els.valEndoCost.value || "0",
-            rarity: els.valRarity.value,
-            q: els.valQuery.value.trim(),
-            watchlist_only: els.valWatchlistOnly.checked ? "true" : "false",
-            limit: "50",
-          });
-          const data = await apiJson(apiUrl(`./api/trades/rank-upgrades?${qs}`));
-          rows = Array.isArray(data.opportunities) ? data.opportunities : [];
-        } else {
-          const qs = new URLSearchParams({ status, limit: "50" });
-          const data = await apiJson(apiUrl(`./api/analytics/${kind}?${qs}`));
-          rows = Array.isArray(data.entries) ? data.entries : [];
-          if (!state.analyticsCache[status]) {
-            state.analyticsCache[status] = { ducats: null, endo: null, relics: null };
-          }
-          if (kind === "ducats" || kind === "endo" || kind === "relics") {
-            state.analyticsCache[status][kind] = rows;
-          }
-          if (q) {
-            rows = rows.filter(
-              (r) =>
-                String(r.item_name || "").toLowerCase().includes(q) ||
-                String(r.url_name || "").toLowerCase().includes(q)
-            );
-          }
-        }
       }
 
       state.valuations = rows;
@@ -1749,7 +2206,14 @@
       els.valuationsSummary.textContent = `${rows.length} entries (${status})`;
       renderValuations(kind);
     } catch (err) {
+      if (err?.name === "AbortError") return;
+      if (!isCurrentRequest("valuations", id)) return;
       setStatus(`Failed to load valuations: ${err.message}`, "error");
+    } finally {
+      if (isCurrentRequest("valuations", id)) {
+        els.valuationsTableWrap.classList.remove("is-loading");
+        els.valuationsTableWrap.removeAttribute("aria-busy");
+      }
     }
   }
 
@@ -1762,6 +2226,17 @@
     if (!hasRows) {
       els.valuationsThead.innerHTML = "";
       els.valuationsTbody.innerHTML = "";
+      updateTableEmptyState(els.valuationsEmpty, {
+        activeFilters: hasActiveValuationFilters(kind),
+        filteredHeading: "No valuation entries match your current filters",
+        staticHeading: "No entries available in this static snapshot",
+        staticDesc:
+          "This static snapshot does not contain valuation entries for this calculator in the default scope.",
+        defaultHeading: "No valuation entries match",
+        defaultDesc:
+          "Valuations derive from cached set recipes, Prime parts, relics, Ayatan sculptures, and ranked mods. Run an on-demand scan for the relevant category first.",
+        resetAction: "reset-val-filters",
+      });
       return;
     }
 
@@ -1774,12 +2249,13 @@
           <th scope="col" class="num">Ducats / Plat</th>
           <th scope="col" class="num">Plat / 100d</th>
           <th scope="col" class="num">Sell Depth</th>
+          <th scope="col" class="col-action">Watch</th>
         </tr>
       `;
       els.valuationsTbody.innerHTML = rows
         .map(
           (r) => `
-          <tr class="trade-row" tabindex="0" data-val-inspect="true" data-url="${esc(r.url_name)}" data-name="${esc(r.item_name)}">
+          <tr class="trade-row" data-val-inspect="true" data-url="${esc(r.url_name)}" data-name="${esc(r.item_name)}">
             <td>
               <div class="item-cell">
                 <div class="item-name-line"><button type="button" class="item-title-btn">${esc(r.item_name)}</button></div>
@@ -1791,6 +2267,7 @@
             <td class="num tabular val-profit">${esc(fmtNum(r.ducats_per_plat, 1))}</td>
             <td class="num tabular">${esc(fmtNum(r.plat_per_100_ducats, 1))}p</td>
             <td class="num tabular">${esc(r.sell_order_count)} (${esc(r.sell_quantity)}u)</td>
+            ${renderWatchCell(r.url_name, "custom", r.item_name)}
           </tr>
         `
         )
@@ -1804,6 +2281,7 @@
           <th scope="col" class="num">Endo / Plat</th>
           <th scope="col" class="num">Plat / 1k Endo</th>
           <th scope="col" class="num">Sell Depth</th>
+          <th scope="col" class="col-action">Watch</th>
         </tr>
       `;
       els.valuationsTbody.innerHTML = rows
@@ -1811,7 +2289,6 @@
           (r) => `
           <tr
             class="trade-row"
-            tabindex="0"
             data-val-inspect="true"
             data-url="${esc(r.url_name)}"
             data-name="${esc(r.item_name)}"
@@ -1833,6 +2310,7 @@
             <td class="num tabular val-profit">${esc(fmtNum(r.endo_per_plat, 1))}</td>
             <td class="num tabular">${esc(fmtNum(r.plat_per_1k_endo, 1))}p</td>
             <td class="num tabular">${esc(r.sell_order_count)} (${esc(r.sell_quantity)}u)</td>
+            ${renderWatchCell(r.url_name, "custom", r.item_name)}
           </tr>
         `
         )
@@ -1847,6 +2325,7 @@
           <th scope="col" class="num">Instant Spread</th>
           <th scope="col" class="num">Plat / 100 Traces</th>
           <th scope="col" class="num">Depth (I/R)</th>
+          <th scope="col" class="col-action">Watch</th>
         </tr>
       `;
       els.valuationsTbody.innerHTML = rows
@@ -1859,7 +2338,7 @@
               ? "val-loss"
               : "val-muted";
           return `
-            <tr class="trade-row" tabindex="0" data-val-inspect="true" data-url="${esc(r.url_name)}" data-name="${esc(r.item_name)}">
+            <tr class="trade-row" data-val-inspect="true" data-url="${esc(r.url_name)}" data-name="${esc(r.item_name)}" data-subtype="radiant" data-variant="Radiant">
               <td>
                 <div class="item-cell">
                   <div class="item-name-line"><button type="button" class="item-title-btn">${esc(r.item_name)}</button></div>
@@ -1872,6 +2351,7 @@
               <td class="num tabular ${instCls}">${esc(fmtSignedPlat(r.instant_refinement_spread_plat))}</td>
               <td class="num tabular">${esc(fmtNum(r.plat_per_100_traces, 1))}p</td>
               <td class="num tabular">${esc(r.intact_sell_count)} / ${esc(r.radiant_sell_count)}</td>
+              ${renderWatchCell(r.url_name, "custom", r.item_name)}
             </tr>
           `;
         })
@@ -1886,6 +2366,7 @@
           <th scope="col" class="num">Endo / Credits</th>
           <th scope="col" class="num">Net Margin</th>
           <th scope="col" class="num">Plat / 1k Endo</th>
+          <th scope="col" class="col-action">Watch</th>
         </tr>
       `;
       els.valuationsTbody.innerHTML = rows
@@ -1894,7 +2375,6 @@
           return `
             <tr
               class="trade-row"
-              tabindex="0"
               data-val-inspect="true"
               data-url="${esc(r.url_name)}"
               data-name="${esc(r.item_name)}"
@@ -1916,11 +2396,13 @@
               <td class="num tabular">${esc(fmtInt(r.endo_cost))}<span class="sub-cell-note tabular">${esc(fmtInt(r.credit_cost))} cr</span></td>
               <td class="num tabular ${netCls}">${esc(fmtNum(r.net_margin_plat, 1))}p</td>
               <td class="num tabular val-profit">${esc(fmtNum(r.plat_per_1k_endo, 2))}p</td>
+              ${renderWatchCell(r.url_name, "custom", r.item_name)}
             </tr>
           `;
         })
         .join("");
     }
+    syncSelectedTableRows();
   }
 
   // P1.2 Presets
@@ -1982,14 +2464,20 @@
       return;
     }
     els.presetPills.innerHTML = state.presets
-      .map(
-        (p) => `
+      .map((p) => {
+        const selected = String(state.selectedPresetId) === String(p.id);
+        return `
         <span class="preset-pill-group">
-          <button type="button" class="preset-pill-btn" data-run-preset-id="${esc(p.id)}">${esc(p.name)}</button>
+          <button
+            type="button"
+            class="preset-pill-btn ${selected ? "is-selected" : ""}"
+            data-load-preset-id="${esc(p.id)}"
+            aria-pressed="${selected ? "true" : "false"}"
+          >${esc(p.name)}</button>
           <button type="button" class="preset-pill-del" data-del-preset-id="${esc(p.id)}" aria-label="Delete preset ${esc(p.name)}">×</button>
         </span>
-      `
-      )
+      `;
+      })
       .join("");
   }
 
@@ -2034,6 +2522,9 @@
 
   async function deletePreset(id) {
     try {
+      if (String(state.selectedPresetId) === String(id)) {
+        state.selectedPresetId = null;
+      }
       if (state.staticMode) {
         const next = state.presets.filter((p) => String(p.id) !== String(id));
         writeJsonStorage(STATIC_PRESETS_KEY, next);
@@ -2050,6 +2541,148 @@
   }
 
   // P1.2 Realized Trade Log
+  const tradeAC = {
+    items: [],
+    activeIndex: -1,
+    timer: null,
+  };
+
+  function closeTradeDropdown() {
+    if (!els.tradeItemDropdown) return;
+    els.tradeItemDropdown.hidden = true;
+    els.tradeItemDropdown.innerHTML = "";
+    els.tradeUrlName.setAttribute("aria-expanded", "false");
+    els.tradeUrlName.removeAttribute("aria-activedescendant");
+    tradeAC.items = [];
+    tradeAC.activeIndex = -1;
+  }
+
+  function selectTradeAutocompleteItem(item) {
+    if (!item) return;
+    els.tradeUrlName.value = item.url_name;
+    if (els.tradeItemHint) {
+      els.tradeItemHint.textContent = item.item_name || "";
+    }
+    closeTradeDropdown();
+  }
+
+  function updateTradeDropdownHighlight(nextIdx) {
+    if (!tradeAC.items.length) return;
+    const len = tradeAC.items.length;
+    const clamped = ((nextIdx % len) + len) % len;
+    tradeAC.activeIndex = clamped;
+    const options = Array.from(els.tradeItemDropdown.querySelectorAll("[data-ac-idx]"));
+    for (const opt of options) {
+      const idx = Number(opt.dataset.acIdx);
+      const active = idx === clamped;
+      opt.classList.toggle("is-active", active);
+      opt.setAttribute("aria-selected", active ? "true" : "false");
+      if (active) {
+        if (opt.id) els.tradeUrlName.setAttribute("aria-activedescendant", opt.id);
+        opt.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }
+
+  function renderTradeDropdown(items) {
+    if (!Array.isArray(items) || items.length === 0) {
+      closeTradeDropdown();
+      return;
+    }
+    tradeAC.items = items;
+    tradeAC.activeIndex = -1;
+    els.tradeUrlName.removeAttribute("aria-activedescendant");
+    els.tradeItemDropdown.innerHTML = items
+      .map(
+        (item, idx) => `
+        <li role="presentation">
+          <button
+            type="button"
+            id="trade-ac-opt-${idx}"
+            role="option"
+            class="autocomplete-option"
+            data-ac-idx="${idx}"
+            aria-selected="false"
+          >
+            <span class="ac-name">${esc(item.item_name || item.url_name)}</span>
+            <code class="slug-code">${esc(item.url_name)}</code>
+          </button>
+        </li>
+      `
+      )
+      .join("");
+    els.tradeItemDropdown.hidden = false;
+    els.tradeUrlName.setAttribute("aria-expanded", "true");
+  }
+
+  async function queryTradeAutocomplete() {
+    const q = els.tradeUrlName.value.trim();
+    if (!q) {
+      abortRequest("tradeAutocomplete");
+      closeTradeDropdown();
+      return;
+    }
+
+    const { id, signal } = beginRequest("tradeAutocomplete");
+    try {
+      let items = [];
+      if (state.staticMode) {
+        if (state.staticCatalog === null) {
+          try {
+            const loaded = await apiJson("./snapshot/catalog.json", { signal });
+            if (!isCurrentRequest("tradeAutocomplete", id)) return;
+            state.staticCatalog = Array.isArray(loaded) ? loaded : [];
+          } catch (err) {
+            if (err?.name === "AbortError") throw err;
+            state.staticCatalog = [];
+          }
+        }
+        const ql = q.toLowerCase();
+        items = (Array.isArray(state.staticCatalog) ? state.staticCatalog : [])
+          .filter(
+            (item) =>
+              String(item.item_name || "").toLowerCase().includes(ql) ||
+              String(item.url_name || "").toLowerCase().includes(ql)
+          )
+          .slice(0, 8);
+      } else {
+        const qs = new URLSearchParams({ q, limit: "8" });
+        const data = await apiJson(apiUrl(`./api/items?${qs}`), { signal });
+        if (!isCurrentRequest("tradeAutocomplete", id)) return;
+        items = Array.isArray(data) ? data.slice(0, 8) : [];
+      }
+      if (!isCurrentRequest("tradeAutocomplete", id)) return;
+      renderTradeDropdown(items);
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      closeTradeDropdown();
+    }
+  }
+
+  function updateTradeFormPreview() {
+    if (!els.tradeFormPreview) return;
+    const buyRaw = els.tradeBuyPlat.value.trim();
+    const sellRaw = els.tradeSellPlat.value.trim();
+    if (buyRaw === "" || sellRaw === "") {
+      els.tradeFormPreview.textContent = "Enter buy & sell prices";
+      els.tradeFormPreview.className = "meta-text tabular";
+      return;
+    }
+    const buy = Number(buyRaw);
+    const sell = Number(sellRaw);
+    const qty = Math.max(1, Math.round(Number(els.tradeQuantity.value || 1)));
+    if (Number.isNaN(buy) || buy < 0 || Number.isNaN(sell) || sell < 0) {
+      els.tradeFormPreview.textContent = "Enter valid non-negative prices";
+      els.tradeFormPreview.className = "meta-text tabular val-loss";
+      return;
+    }
+    const profit = (sell - buy) * qty;
+    const roi = buy > 0 ? ((sell - buy) / buy) * 100 : 0;
+    const cls = profit > 0 ? "val-profit" : profit < 0 ? "val-loss" : "";
+    els.tradeFormPreview.textContent = `Preview: ${fmtSignedPlat(profit)} (${fmtPct(roi, true)} ROI)`;
+    els.tradeFormPreview.className = `meta-text tabular ${cls}`.trim();
+  }
+
   function computeStaticPortfolioSummary(trades) {
     let totalUnits = 0;
     let totalCost = 0;
@@ -2129,11 +2762,16 @@
           : "";
         const profitCls = t.profit_plat > 0 ? "val-profit" : t.profit_plat < 0 ? "val-loss" : "val-muted";
         return `
-          <tr>
+          <tr
+            class="trade-row"
+            data-trade-inspect="true"
+            data-url="${esc(t.url_name)}"
+            data-name="${esc(name)}"
+          >
             <td>
               <div class="item-cell">
                 <div class="item-name-line">
-                  <strong>${esc(name)}</strong>
+                  <button type="button" class="item-title-btn">${esc(name)}</button>
                   ${variantBadge}
                 </div>
                 <span class="item-slug-line">${esc(t.url_name)}${t.notes ? ` · ${esc(t.notes)}` : ""}</span>
@@ -2153,15 +2791,19 @@
         `;
       })
       .join("");
+    syncSelectedTableRows();
   }
 
   async function submitTradeLog(e) {
     e.preventDefault();
+    abortRequest("tradeAutocomplete");
+    closeTradeDropdown();
+
     const urlName = els.tradeUrlName.value.trim();
     const variantLabel = els.tradeVariantLabel.value.trim() || null;
     const strategy = els.tradeStrategy.value || "spread";
-    const buyPlat = Number(els.tradeBuyPlat.value);
-    const sellPlat = Number(els.tradeSellPlat.value);
+    const buyRaw = els.tradeBuyPlat.value.trim();
+    const sellRaw = els.tradeSellPlat.value.trim();
     const quantity = Math.max(1, Math.round(Number(els.tradeQuantity.value || 1)));
     const notes = els.tradeNotes.value.trim() || null;
 
@@ -2170,6 +2812,19 @@
       els.tradeUrlName.focus();
       return;
     }
+    if (buyRaw === "") {
+      setStatus("Buy price is required.", "error");
+      els.tradeBuyPlat.focus();
+      return;
+    }
+    if (sellRaw === "") {
+      setStatus("Sell price is required.", "error");
+      els.tradeSellPlat.focus();
+      return;
+    }
+
+    const buyPlat = Number(buyRaw);
+    const sellPlat = Number(sellRaw);
     if (Number.isNaN(buyPlat) || buyPlat < 0 || Number.isNaN(sellPlat) || sellPlat < 0 || quantity <= 0) {
       setStatus("Enter valid non-negative platinum prices and quantity >= 1.", "error");
       return;
@@ -2214,7 +2869,14 @@
           }),
         });
       }
+      els.tradeUrlName.value = "";
+      els.tradeVariantLabel.value = "";
+      els.tradeBuyPlat.value = "";
+      els.tradeSellPlat.value = "";
+      els.tradeQuantity.value = "1";
       els.tradeNotes.value = "";
+      if (els.tradeItemHint) els.tradeItemHint.textContent = "";
+      updateTradeFormPreview();
       await loadTradeLog();
       setStatus(`Logged trade for ${urlName}.`, "success");
     } catch (err) {
@@ -2244,11 +2906,13 @@
     const setsOnly = els.catalogSetsOnly.checked;
 
     if (!q && !tag && !setsOnly) {
+      abortRequest("catalog");
       els.catalogResultsWrap.hidden = true;
       els.catalogResultsList.innerHTML = "";
       return;
     }
 
+    const { id, signal } = beginRequest("catalog");
     const qs = new URLSearchParams({
       q,
       limit: "25",
@@ -2260,7 +2924,9 @@
       let items;
       if (state.staticMode) {
         if (!Array.isArray(state.staticCatalog)) {
-          state.staticCatalog = await apiJson("./snapshot/catalog.json");
+          const loaded = await apiJson("./snapshot/catalog.json", { signal });
+          if (!isCurrentRequest("catalog", id)) return;
+          state.staticCatalog = loaded;
         }
         const ql = q.toLowerCase();
         const tagL = tag.toLowerCase();
@@ -2290,7 +2956,8 @@
           })
           .slice(0, 25);
       } else {
-        items = await apiJson(apiUrl(`./api/items?${qs}`));
+        items = await apiJson(apiUrl(`./api/items?${qs}`), { signal });
+        if (!isCurrentRequest("catalog", id)) return;
         if (Array.isArray(items)) {
           for (const item of items) {
             if (item && item.url_name) {
@@ -2299,6 +2966,7 @@
           }
         }
       }
+      if (!isCurrentRequest("catalog", id)) return;
       els.catalogResultsWrap.hidden = false;
       if (!Array.isArray(items) || items.length === 0) {
         els.catalogResultsList.innerHTML = `<li><span class="meta-text">No matching items in local catalog. Try Refresh Catalog if empty.</span></li>`;
@@ -2328,6 +2996,8 @@
         })
         .join("");
     } catch (err) {
+      if (err?.name === "AbortError") return;
+      if (!isCurrentRequest("catalog", id)) return;
       setStatus(`Catalog search error: ${err.message}`, "error");
     }
   }
@@ -2341,6 +3011,27 @@
     updateScanEta();
   }
 
+  function estimateScanMetrics(req) {
+    const rps = Math.max(0.5, state.health.rps || 1.5);
+    const limit = Math.min(50, Math.max(1, Number(req.limit || 15)));
+    const maxTargets = Math.min(100, Math.max(1, Number(req.max_targets || 50)));
+    const includeParts = req.include_set_parts !== false;
+    const includeStats = Boolean(req.include_stats);
+
+    let seedCount = limit;
+    if (req.mode === "watchlist") {
+      seedCount = Math.min(state.watchlist.length || 0, limit);
+    } else if (req.mode === "items") {
+      seedCount = Math.min(Array.isArray(req.url_names) ? req.url_names.length : 0, limit);
+    }
+
+    const estTargets = includeParts ? Math.min(maxTargets, seedCount * 4) : Math.min(maxTargets, seedCount);
+    const callsPerTarget = includeStats ? 2 : 1;
+    const estCalls = estTargets * callsPerTarget + (includeParts ? Math.min(seedCount, 10) : 0);
+    const estSeconds = Math.ceil(estCalls / rps);
+    return { rps, seedCount, estTargets, estSeconds };
+  }
+
   function updateScanEta() {
     if (state.staticMode) {
       els.scanEtaBadge.textContent = "GitHub Pages Snapshot";
@@ -2349,47 +3040,56 @@
       return;
     }
     const mode = els.scanMode.value;
-    const rps = Math.max(0.5, state.health.rps || 1.5);
-    const limit = Math.min(50, Math.max(1, Number(els.scanLimit.value || 15)));
-    const maxTargets = Math.min(100, Math.max(1, Number(els.scanMaxTargets.value || 50)));
-    const includeParts = els.scanIncludeParts.checked;
-    const includeStats = els.scanIncludeStats.checked;
-
-    let seedCount = limit;
-    if (mode === "watchlist") {
-      seedCount = Math.min(state.watchlist.length || 0, limit);
-    } else if (mode === "items") {
-      const slugs = els.scanItemsInput.value
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      seedCount = Math.min(slugs.length, limit);
-    }
-
-    const estTargets = includeParts ? Math.min(maxTargets, seedCount * 4) : Math.min(maxTargets, seedCount);
-    const callsPerTarget = includeStats ? 2 : 1;
-    const estCalls = estTargets * callsPerTarget + (includeParts ? Math.min(seedCount, 10) : 0);
-    const estSeconds = Math.ceil(estCalls / rps);
+    const slugs = els.scanItemsInput.value
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const { rps, seedCount, estTargets, estSeconds } = estimateScanMetrics({
+      mode,
+      url_names: slugs,
+      limit: els.scanLimit.value || 15,
+      max_targets: els.scanMaxTargets.value || 50,
+      include_set_parts: els.scanIncludeParts.checked,
+      include_stats: els.scanIncludeStats.checked,
+    });
 
     els.scanEtaBadge.textContent = `Est. ~${estSeconds}s at ${rps.toFixed(1).replace(/\.0$/, "")} req/s`;
-    els.scanEtaDetail.textContent =
-      seedCount === 0 && mode !== "category"
-        ? "Add items first or switch to Category mode."
-        : `Up to ${estTargets} expanded targets (TTL ${els.scanTtl.value || 300}s cache).`;
+    if (!state.scanBusy) {
+      els.scanEtaDetail.textContent =
+        seedCount === 0 && mode !== "category"
+          ? "Add items first or switch to Category mode."
+          : `Up to ${estTargets} items (reuses ${els.scanTtl.value || 300}s cache).`;
+    }
   }
 
   async function executeScan(payload) {
     if (state.staticMode || state.scanBusy) return null;
     state.scanBusy = true;
+    const controller = new AbortController();
+    state.scanAbortController = controller;
+
+    const { estSeconds } = estimateScanMetrics(payload);
+    const startedAt = Date.now();
+
     els.runScanBtn.disabled = true;
-    els.runScanLabel.textContent = "Scanning market...";
+    els.cancelScanBtn.hidden = false;
+    els.runScanLabel.textContent = "Scanning market… 0s";
+    els.scanEtaDetail.textContent = `Elapsed 0s / est. ~${estSeconds}s`;
     setStatus("Running polite on-demand scan against warframe.market...");
+
+    clearInterval(state.scanTimer);
+    state.scanTimer = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+      els.runScanLabel.textContent = `Scanning market… ${elapsed}s`;
+      els.scanEtaDetail.textContent = `Elapsed ${elapsed}s / est. ~${estSeconds}s`;
+    }, 1000);
 
     try {
       const report = await apiJson(apiUrl("./api/scan"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        signal: controller.signal,
       });
       state.analyticsCache = {
         ingame: { ducats: null, endo: null, relics: null },
@@ -2415,10 +3115,19 @@
       }
       return report;
     } catch (err) {
-      const msg =
+      if (err?.name === "AbortError") {
+        setStatus("Scan cancelled in browser (active server item will finish cleanly).", "normal");
+        return null;
+      }
+      const baseMsg =
         err.status === 409
           ? "Another scan is already running. Wait for it to finish before starting a new batch."
           : err.message;
+      const retryNote =
+        err.retryAfterSeconds && Number.isFinite(err.retryAfterSeconds) && err.retryAfterSeconds > 0
+          ? ` Retry in ${Math.ceil(err.retryAfterSeconds)}s.`
+          : "";
+      const msg = `${baseMsg}${retryNote}`;
       setStatus(err.code === "local_rate_limited" ? msg : `Scan failed: ${msg}`, "error");
       els.scanReport.hidden = false;
       els.reportAlert.hidden = false;
@@ -2426,9 +3135,14 @@
       els.reportAlert.textContent = msg;
       return null;
     } finally {
+      clearInterval(state.scanTimer);
+      state.scanTimer = null;
+      state.scanAbortController = null;
       state.scanBusy = false;
       els.runScanBtn.disabled = false;
+      els.cancelScanBtn.hidden = true;
       els.runScanLabel.textContent = "Run On-Demand Scan";
+      updateScanEta();
     }
   }
 
@@ -2545,6 +3259,10 @@
     els.catalystsSummaryBadge.textContent = overdueCount > 0
       ? `${overdueCount} overdue/approaching · ${statuses.length} tracked`
       : `${statuses.length} tracked`;
+
+    if (els.tabCountCatalysts) {
+      els.tabCountCatalysts.textContent = String(overdueCount > 0 ? overdueCount : statuses.length);
+    }
 
     if (statuses.length === 0) {
       els.catalystsStatusTbody.innerHTML = `<tr><td colspan="6" class="val-muted">No catalyst history available.</td></tr>`;
@@ -2830,10 +3548,29 @@
 
   function closeInspector() {
     state.inspector.open = false;
+    abortRequest("inspectorOrders");
+    abortRequest("inspectorStats");
+    els.inspectorRefreshBtn.disabled = false;
+    els.inspectorStatsRefreshBtn.disabled = false;
     els.inspectorPanel.hidden = true;
     els.workspaceLayout.classList.remove("has-inspector");
-    renderSpreads();
-    renderArbitrage();
+    syncSelectedTableRows();
+
+    const trigger = state.inspector.triggerEl;
+    if (trigger && trigger.isConnected && !trigger.closest("[hidden]")) {
+      trigger.focus();
+    } else {
+      const visibleHeading = Array.from(
+        document.querySelectorAll(".workspace-main h2[tabindex='-1']")
+      ).find((h2) => !h2.closest("[hidden]"));
+      if (visibleHeading) {
+        visibleHeading.focus();
+      } else {
+        const activeTabBtn = els.tabButtons.find((b) => b.classList.contains("is-active"));
+        if (activeTabBtn) activeTabBtn.focus();
+      }
+    }
+    state.inspector.triggerEl = null;
   }
 
   function inferModRarityClient(urlName, itemName, tags) {
@@ -3037,6 +3774,7 @@
     trendDelta = null,
     recurrenceHints = null,
     refreshOrders = false,
+    triggerEl = null,
   }) {
     const spreadMatch = state.spreads.find(
       (s) =>
@@ -3046,7 +3784,12 @@
     );
     const arbMatch = state.arbitrage.find((a) => a.set_url_name === urlName);
 
+    const activeEl =
+      document.activeElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null;
     state.inspector.open = true;
+    state.inspector.triggerEl = triggerEl || activeEl;
     state.inspector.urlName = urlName;
     state.inspector.itemName = itemName || urlName;
     state.inspector.rank = Number(rank ?? -1);
@@ -3068,6 +3811,26 @@
         ? els.valStatus.value
         : els.spreadStatus.value;
 
+    // Immediate skeleton clear before awaiting orders/stats
+    state.inspector.orders = [];
+    state.inspector.fetchedAt = null;
+    const loadingRowHtml = `<tr class="loading-row"><td colspan="4" class="loading-cell">Loading orders...</td></tr>`;
+    els.inspectorBuysTbody.innerHTML = loadingRowHtml;
+    els.inspectorSellsTbody.innerHTML = loadingRowHtml;
+    els.inspectorBookMeta.textContent = "Loading...";
+    els.inspectorFetchedAt.textContent = "Loading snapshot...";
+    els.inspectorRankCalcSection.hidden = true;
+    els.inspectorRank.hidden = true;
+    els.inspectorRank.innerHTML = "";
+    els.statMedian.textContent = "...";
+    els.statAvg.textContent = "...";
+    els.statRange.textContent = "...";
+    els.statVol.textContent = "...";
+    els.statChange.textContent = "...";
+    els.statChange.className = "tabular";
+    els.inspectorStatsNote.textContent = "Loading price history...";
+    renderSvgChart([], "Loading price history...");
+
     els.calcModRarity.value = inferModRarityClient(urlName, itemName, getItemTags(urlName));
 
     els.inspectorPanel.hidden = false;
@@ -3084,17 +3847,33 @@
     renderInspectorMetaBadges();
     ensureInspectorAnalyticsCache(state.inspector.status, urlName);
     updateInspectorPinButton();
-    renderSpreads();
-    renderArbitrage();
+    syncSelectedTableRows();
+
+    if (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(max-width: 1080px)").matches
+    ) {
+      els.inspectorPanel.scrollIntoView({
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        block: "start",
+      });
+    }
+    els.inspectorTitle.focus({ preventScroll: true });
 
     await Promise.all([loadInspectorOrders(refreshOrders), loadInspectorStats(false)]);
   }
 
-  async function loadStaticItemBundle(urlName) {
+  async function loadStaticItemBundle(urlName, { signal } = {}) {
     if (state.staticItemsCache.has(urlName)) {
       return state.staticItemsCache.get(urlName);
     }
-    const bundle = await apiJson(`./snapshot/items/${encodeURIComponent(urlName)}.json`);
+    const bundle = await apiJson(`./snapshot/items/${encodeURIComponent(urlName)}.json`, { signal });
+    if (signal?.aborted) {
+      const err = new Error("Aborted");
+      err.name = "AbortError";
+      throw err;
+    }
     state.staticItemsCache.set(urlName, bundle);
     return bundle;
   }
@@ -3107,9 +3886,9 @@
     return order.user_status === "ingame";
   }
 
-  async function loadOrdersForSlug(urlName, scope, refresh = false) {
+  async function loadOrdersForSlug(urlName, scope, refresh = false, { signal } = {}) {
     if (state.staticMode) {
-      const bundle = await loadStaticItemBundle(urlName);
+      const bundle = await loadStaticItemBundle(urlName, { signal });
       return {
         fetched_at: bundle.fetched_at ?? null,
         orders: (Array.isArray(bundle.orders) ? bundle.orders : []).filter((o) =>
@@ -3121,23 +3900,34 @@
       status: scope || "ingame",
       refresh: refresh ? "true" : "false",
     });
-    return apiJson(apiUrl(`./api/orders/${encodeURIComponent(urlName)}?${qs}`));
+    return apiJson(apiUrl(`./api/orders/${encodeURIComponent(urlName)}?${qs}`), { signal });
   }
 
   async function loadInspectorOrders(refresh = false) {
-    if (!state.inspector.urlName) return;
+    const expectedUrl = state.inspector.urlName;
+    if (!expectedUrl) return;
+    const { id, signal } = beginRequest("inspectorOrders");
     els.inspectorRefreshBtn.disabled = true;
 
     try {
       let data;
       try {
         data = await loadOrdersForSlug(
-          state.inspector.urlName,
+          expectedUrl,
           state.inspector.status || "ingame",
-          refresh
+          refresh,
+          { signal }
         );
       } catch (err) {
+        if (err?.name === "AbortError") return;
         if (state.staticMode && err.status === 404) {
+          if (
+            !isCurrentRequest("inspectorOrders", id) ||
+            !state.inspector.open ||
+            state.inspector.urlName !== expectedUrl
+          ) {
+            return;
+          }
           state.inspector.orders = [];
           state.inspector.fetchedAt = null;
           els.inspectorFetchedAt.textContent = "Not included in this static snapshot";
@@ -3148,6 +3938,14 @@
         throw err;
       }
 
+      if (
+        !isCurrentRequest("inspectorOrders", id) ||
+        !state.inspector.open ||
+        state.inspector.urlName !== expectedUrl
+      ) {
+        return;
+      }
+
       state.inspector.orders = Array.isArray(data.orders) ? data.orders : [];
       state.inspector.fetchedAt = data.fetched_at ?? null;
       els.inspectorFetchedAt.textContent = state.inspector.fetchedAt
@@ -3156,12 +3954,28 @@
       renderOrderBook();
       updateInspectorRankCalculator();
     } catch (err) {
-      els.inspectorFetchedAt.textContent = `Order load error: ${err.message}`;
-      setStatus(`Order refresh failed: ${err.message}`, "error");
-      els.inspectorBuysTbody.innerHTML = "";
-      els.inspectorSellsTbody.innerHTML = "";
+      if (err?.name === "AbortError") return;
+      if (
+        !isCurrentRequest("inspectorOrders", id) ||
+        !state.inspector.open ||
+        state.inspector.urlName !== expectedUrl
+      ) {
+        return;
+      }
+      const retryNote =
+        err.retryAfterSeconds && Number.isFinite(err.retryAfterSeconds) && err.retryAfterSeconds > 0
+          ? ` (retry in ${Math.ceil(err.retryAfterSeconds)}s)`
+          : "";
+      const errText = `${err.message}${retryNote}`;
+      els.inspectorFetchedAt.textContent = `Order load error: ${errText}`;
+      setStatus(`Order refresh failed: ${errText}`, "error");
+      const errRowHtml = `<tr><td colspan="4" class="empty-cell val-loss">Failed to load orders: ${esc(errText)} <button type="button" class="btn btn-ghost btn-sm" data-action="retry-inspector-orders">Retry</button></td></tr>`;
+      els.inspectorBuysTbody.innerHTML = errRowHtml;
+      els.inspectorSellsTbody.innerHTML = errRowHtml;
     } finally {
-      els.inspectorRefreshBtn.disabled = false;
+      if (isCurrentRequest("inspectorOrders", id)) {
+        els.inspectorRefreshBtn.disabled = false;
+      }
     }
   }
 
@@ -3259,14 +4073,23 @@
   }
 
   async function loadInspectorStats(refresh = false) {
-    if (!state.inspector.urlName) return;
+    const expectedUrl = state.inspector.urlName;
+    if (!expectedUrl) return;
+    const { id, signal } = beginRequest("inspectorStats");
     els.inspectorStatsRefreshBtn.disabled = true;
 
     try {
       let data;
       if (state.staticMode) {
         try {
-          const bundle = await loadStaticItemBundle(state.inspector.urlName);
+          const bundle = await loadStaticItemBundle(expectedUrl, { signal });
+          if (
+            !isCurrentRequest("inspectorStats", id) ||
+            !state.inspector.open ||
+            state.inspector.urlName !== expectedUrl
+          ) {
+            return;
+          }
           const win = els.inspectorWindow.value;
           let ranks = [];
           let statsMap = {};
@@ -3294,7 +4117,15 @@
             points: Array.isArray(entry?.points) ? entry.points : [],
           };
         } catch (err) {
+          if (err?.name === "AbortError") return;
           if (err.status === 404) {
+            if (
+              !isCurrentRequest("inspectorStats", id) ||
+              !state.inspector.open ||
+              state.inspector.urlName !== expectedUrl
+            ) {
+              return;
+            }
             els.inspectorRank.hidden = true;
             els.inspectorRank.innerHTML = "";
             renderSvgChart([]);
@@ -3311,8 +4142,19 @@
           mod_rank: String(state.inspector.rank >= 0 ? state.inspector.rank : -1),
           refresh: refresh ? "true" : "false",
         });
-        data = await apiJson(apiUrl(`./api/stats/${encodeURIComponent(state.inspector.urlName)}?${qs}`));
+        data = await apiJson(apiUrl(`./api/stats/${encodeURIComponent(expectedUrl)}?${qs}`), {
+          signal,
+        });
       }
+
+      if (
+        !isCurrentRequest("inspectorStats", id) ||
+        !state.inspector.open ||
+        state.inspector.urlName !== expectedUrl
+      ) {
+        return;
+      }
+
       const ranks = Array.isArray(data.available_ranks) ? data.available_ranks : [];
       const activeRank = data.summary?.series?.mod_rank ?? state.inspector.rank;
       if (ranks.length > 1) {
@@ -3361,22 +4203,32 @@
         ? `${pts.length} closed intervals (${(s.start_date || "").slice(0, 10)} to ${(s.end_date || "").slice(0, 10)})`
         : "No closed trade statistics cached yet.";
     } catch (err) {
+      if (err?.name === "AbortError") return;
+      if (
+        !isCurrentRequest("inspectorStats", id) ||
+        !state.inspector.open ||
+        state.inspector.urlName !== expectedUrl
+      ) {
+        return;
+      }
       renderSvgChart([]);
       els.inspectorStatsNote.textContent = `Stats unavailable: ${err.message}`;
       if (refresh) {
         setStatus(`Stats sync failed: ${err.message}`, "error");
       }
     } finally {
-      els.inspectorStatsRefreshBtn.disabled = false;
+      if (isCurrentRequest("inspectorStats", id)) {
+        els.inspectorStatsRefreshBtn.disabled = false;
+      }
     }
   }
 
-  function renderSvgChart(points) {
+  function renderSvgChart(points, emptyMessage = "No closed price history points available.") {
     const svg = els.trendChartSvg;
     const W = 420;
     const H = 200;
     if (!points || points.length === 0) {
-      svg.innerHTML = `<text x="20" y="34" fill="#928b80" font-size="13" font-family="sans-serif">No closed price history points available.</text>`;
+      svg.innerHTML = `<text x="20" y="34" fill="#928b80" font-size="13" font-family="sans-serif">${esc(emptyMessage)}</text>`;
       return;
     }
 
@@ -3416,7 +4268,7 @@
       const h = (vols[i] / maxV) * (plotH * 0.28);
       const x = (xAt(i) - barW / 2).toFixed(1);
       const y = (pad.top + plotH - h).toFixed(1);
-      parts.push(`<rect x="${x}" y="${y}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="#3c4351" />`);
+      parts.push(`<rect x="${x}" y="${y}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="#565e6b" />`);
     }
 
     const firstDate = (points[0].datetime || "").slice(0, 10);
@@ -3498,11 +4350,16 @@
       .sort((a, b) => a.platinum - b.platinum)[0];
 
     els.tradeUrlName.value = state.inspector.urlName;
+    if (els.tradeItemHint) {
+      els.tradeItemHint.textContent = state.inspector.itemName || "";
+    }
     els.tradeVariantLabel.value = state.inspector.variantLabel || "";
     els.tradeStrategy.value = state.activeTab === "arbitrage" ? "arbitrage" : "spread";
-    els.tradeBuyPlat.value = topBuy ? String(topBuy.platinum) : "0";
-    els.tradeSellPlat.value = topSell ? String(topSell.platinum) : "0";
+    els.tradeBuyPlat.value = topBuy ? String(topBuy.platinum) : "";
+    els.tradeSellPlat.value = topSell ? String(topSell.platinum) : "";
     els.tradeQuantity.value = "1";
+    closeTradeDropdown();
+    updateTradeFormPreview();
     switchTab("trades");
     els.tradeBuyPlat.focus();
   }
@@ -3544,25 +4401,90 @@
   }
 
   // Event Wiring
+  function wireTablistKeyboard(buttons, onSelect) {
+    for (const btn of buttons) {
+      btn.addEventListener("keydown", (e) => {
+        const idx = buttons.indexOf(btn);
+        let nextIdx = -1;
+        if (e.key === "ArrowRight") nextIdx = (idx + 1) % buttons.length;
+        else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + buttons.length) % buttons.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = buttons.length - 1;
+        if (nextIdx >= 0) {
+          e.preventDefault();
+          const target = buttons[nextIdx];
+          target.focus();
+          onSelect(target);
+        }
+      });
+    }
+  }
+
+  const armedDeleteTimers = new Map();
+
+  function disarmAllDeletes() {
+    for (const [btn, timerId] of armedDeleteTimers.entries()) {
+      clearTimeout(timerId);
+      if (btn.isConnected) {
+        btn.textContent = btn.dataset.origLabel || "Delete";
+        delete btn.dataset.confirmArmed;
+        btn.classList.remove("btn-danger-confirm");
+      }
+    }
+    armedDeleteTimers.clear();
+  }
+
+  function handleTwoStepDelete(btn, onConfirm) {
+    if (btn.dataset.confirmArmed === "true") {
+      const timerId = armedDeleteTimers.get(btn);
+      if (timerId) clearTimeout(timerId);
+      armedDeleteTimers.delete(btn);
+      btn.textContent = btn.dataset.origLabel || "Delete";
+      delete btn.dataset.confirmArmed;
+      btn.classList.remove("btn-danger-confirm");
+      onConfirm();
+      return;
+    }
+    disarmAllDeletes();
+    btn.dataset.origLabel = btn.textContent;
+    btn.dataset.confirmArmed = "true";
+    btn.textContent = "Confirm?";
+    btn.classList.add("btn-danger-confirm");
+    const timerId = setTimeout(() => {
+      armedDeleteTimers.delete(btn);
+      if (btn.isConnected) {
+        btn.textContent = btn.dataset.origLabel || "Delete";
+        delete btn.dataset.confirmArmed;
+        btn.classList.remove("btn-danger-confirm");
+      }
+    }, 4000);
+    armedDeleteTimers.set(btn, timerId);
+  }
+
   els.refreshCatalogBtn.addEventListener("click", refreshCatalog);
   els.liveStreamBtn.addEventListener("click", toggleLiveStream);
 
   for (const btn of els.tabButtons) {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-    btn.addEventListener("keydown", (e) => {
-      const idx = els.tabButtons.indexOf(btn);
-      if (e.key === "ArrowRight") {
-        e.preventDefault();
-        const next = els.tabButtons[(idx + 1) % els.tabButtons.length];
-        next.focus();
-        switchTab(next.dataset.tab);
-      } else if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        const prev = els.tabButtons[(idx - 1 + els.tabButtons.length) % els.tabButtons.length];
-        prev.focus();
-        switchTab(prev.dataset.tab);
-      }
+  }
+  wireTablistKeyboard(els.tabButtons, (target) => switchTab(target.dataset.tab));
+
+  for (const btn of els.subtabButtons) {
+    btn.addEventListener("click", () => switchScannerSubTab(btn.dataset.scannerSubtab));
+  }
+  wireTablistKeyboard(els.subtabButtons, (target) =>
+    switchScannerSubTab(target.dataset.scannerSubtab)
+  );
+
+  if (els.spreadFiltersToggle && els.spreadAdvancedFilters) {
+    els.spreadFiltersToggle.addEventListener("click", () => {
+      const expanded = els.spreadFiltersToggle.getAttribute("aria-expanded") === "true";
+      els.spreadFiltersToggle.setAttribute("aria-expanded", expanded ? "false" : "true");
+      els.spreadAdvancedFilters.hidden = expanded;
     });
+  }
+  if (els.spreadFiltersReset) {
+    els.spreadFiltersReset.addEventListener("click", resetSpreadFilters);
   }
 
   let spreadFilterTimer = null;
@@ -3578,7 +4500,11 @@
   ]) {
     el.addEventListener("change", loadSpreads);
   }
+  for (const el of [els.spreadMinProfit, els.spreadMinRoi, els.spreadMinOrders]) {
+    el.addEventListener("input", updateSpreadFilterBadge);
+  }
   els.spreadQuery.addEventListener("input", () => {
+    updateSpreadFilterBadge();
     clearTimeout(spreadFilterTimer);
     spreadFilterTimer = setTimeout(loadSpreads, 180);
   });
@@ -3603,9 +4529,15 @@
   els.exportArbCsvBtn.addEventListener("click", () => exportTrades("arbitrage", "csv"));
   els.exportArbJsonBtn.addEventListener("click", () => exportTrades("arbitrage", "json"));
 
+  for (const btn of els.valKindButtons) {
+    btn.addEventListener("click", () => selectValuationKind(btn.dataset.valKind));
+  }
+  wireTablistKeyboard(els.valKindButtons, (target) =>
+    selectValuationKind(target.dataset.valKind, true)
+  );
+
   let valFilterTimer = null;
   for (const el of [
-    els.valKind,
     els.valStatus,
     els.valRarity,
     els.valMinProfit,
@@ -3619,6 +4551,51 @@
     valFilterTimer = setTimeout(loadValuations, 180);
   });
 
+  // Trade Log Autocomplete & Live Preview
+  els.tradeUrlName.addEventListener("input", () => {
+    if (els.tradeItemHint) els.tradeItemHint.textContent = "";
+    clearTimeout(tradeAC.timer);
+    tradeAC.timer = setTimeout(queryTradeAutocomplete, 150);
+  });
+  els.tradeUrlName.addEventListener("keydown", (e) => {
+    if (!els.tradeItemDropdown || els.tradeItemDropdown.hidden) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      updateTradeDropdownHighlight(tradeAC.activeIndex < 0 ? 0 : tradeAC.activeIndex + 1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      updateTradeDropdownHighlight(
+        tradeAC.activeIndex <= 0 ? tradeAC.items.length - 1 : tradeAC.activeIndex - 1
+      );
+    } else if (e.key === "Enter") {
+      if (tradeAC.activeIndex >= 0 && tradeAC.items[tradeAC.activeIndex]) {
+        e.preventDefault();
+        selectTradeAutocompleteItem(tradeAC.items[tradeAC.activeIndex]);
+      }
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeTradeDropdown();
+    }
+  });
+  if (els.tradeItemDropdown) {
+    els.tradeItemDropdown.addEventListener("mousedown", (e) => {
+      const opt = e.target.closest("[data-ac-idx]");
+      if (opt) {
+        e.preventDefault();
+        selectTradeAutocompleteItem(tradeAC.items[Number(opt.dataset.acIdx)]);
+      }
+    });
+    els.tradeItemDropdown.addEventListener("click", (e) => {
+      const opt = e.target.closest("[data-ac-idx]");
+      if (opt) {
+        selectTradeAutocompleteItem(tradeAC.items[Number(opt.dataset.acIdx)]);
+      }
+    });
+  }
+  for (const el of [els.tradeBuyPlat, els.tradeSellPlat, els.tradeQuantity]) {
+    el.addEventListener("input", updateTradeFormPreview);
+  }
   els.tradeLogForm.addEventListener("submit", submitTradeLog);
   els.savePresetBtn.addEventListener("click", saveCurrentPreset);
 
@@ -3669,35 +4646,45 @@
       return;
     }
 
-    const runPresetBtn = e.target.closest("[data-run-preset-id]");
-    if (runPresetBtn) {
-      const preset = state.presets.find((p) => String(p.id) === String(runPresetBtn.dataset.runPresetId));
+    const loadPresetBtn = e.target.closest("[data-load-preset-id]");
+    if (loadPresetBtn) {
+      const preset = state.presets.find(
+        (p) => String(p.id) === String(loadPresetBtn.dataset.loadPresetId)
+      );
       if (preset) {
+        state.selectedPresetId = String(preset.id);
         applyRequestToScanForm(preset.request);
-        if (state.staticMode) {
-          setStatus(`Loaded preset "${preset.name}" into scanner form (read-only static mode).`, "normal");
-        } else {
-          executeScan(preset.request);
+        for (const btn of els.presetPills.querySelectorAll("[data-load-preset-id]")) {
+          const isSel = String(btn.dataset.loadPresetId) === state.selectedPresetId;
+          btn.classList.toggle("is-selected", isSel);
+          btn.setAttribute("aria-pressed", isSel ? "true" : "false");
         }
+        setStatus(
+          `Loaded preset "${preset.name}". Review ETA and click Run On-Demand Scan to execute.`,
+          "normal"
+        );
       }
       return;
     }
 
     const delPresetBtn = e.target.closest("[data-del-preset-id]");
     if (delPresetBtn) {
-      deletePreset(delPresetBtn.dataset.delPresetId);
+      e.stopPropagation();
+      handleTwoStepDelete(delPresetBtn, () => deletePreset(delPresetBtn.dataset.delPresetId));
       return;
     }
 
     const delTradeBtn = e.target.closest("[data-del-trade-id]");
     if (delTradeBtn) {
-      deleteTradeLog(delTradeBtn.dataset.delTradeId);
+      e.stopPropagation();
+      handleTwoStepDelete(delTradeBtn, () => deleteTradeLog(delTradeBtn.dataset.delTradeId));
       return;
     }
 
     const delCatBtn = e.target.closest("[data-del-catalyst-id]");
     if (delCatBtn) {
-      deleteCatalyst(delCatBtn.dataset.delCatalystId);
+      e.stopPropagation();
+      handleTwoStepDelete(delCatBtn, () => deleteCatalyst(delCatBtn.dataset.delCatalystId));
       return;
     }
 
@@ -3715,6 +4702,13 @@
       return;
     }
 
+    const retryOrdersBtn = e.target.closest("[data-action='retry-inspector-orders']");
+    if (retryOrdersBtn) {
+      e.stopPropagation();
+      loadInspectorOrders(true);
+      return;
+    }
+
     const toggleSetBtn = e.target.closest("[data-toggle-set]");
     if (toggleSetBtn) {
       e.stopPropagation();
@@ -3722,6 +4716,9 @@
       if (state.expandedSets.has(slug)) state.expandedSets.delete(slug);
       else state.expandedSets.add(slug);
       renderArbitrage();
+      const safeSlug = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(slug) : slug;
+      const restored = document.querySelector(`[data-toggle-set="${safeSlug}"]`);
+      if (restored) restored.focus({ preventScroll: true });
       return;
     }
 
@@ -3731,6 +4728,7 @@
       openInspector({
         urlName: inspectBtn.dataset.inspectUrl,
         itemName: inspectBtn.dataset.inspectName || inspectBtn.dataset.inspectUrl,
+        triggerEl: inspectBtn,
       });
       return;
     }
@@ -3745,6 +4743,7 @@
         amberStars: spreadRow.dataset.amber,
         cyanStars: spreadRow.dataset.cyan,
         variantLabel: spreadRow.dataset.variant || null,
+        triggerEl: e.target.closest("button") || spreadRow.querySelector(".item-title-btn"),
       });
       return;
     }
@@ -3754,6 +4753,7 @@
       openInspector({
         urlName: arbRow.dataset.url,
         itemName: arbRow.dataset.name,
+        triggerEl: e.target.closest("button") || arbRow.querySelector(".item-title-btn"),
       });
       return;
     }
@@ -3764,9 +4764,21 @@
         urlName: valRow.dataset.url,
         itemName: valRow.dataset.name,
         rank: valRow.dataset.rank !== undefined ? Number(valRow.dataset.rank) : -1,
+        subtype: valRow.dataset.subtype || null,
         amberStars: valRow.dataset.amber,
         cyanStars: valRow.dataset.cyan,
         variantLabel: valRow.dataset.variant || null,
+        triggerEl: e.target.closest("button") || valRow.querySelector(".item-title-btn"),
+      });
+      return;
+    }
+
+    const tradeRow = e.target.closest("tr[data-trade-inspect]");
+    if (tradeRow) {
+      openInspector({
+        urlName: tradeRow.dataset.url,
+        itemName: tradeRow.dataset.name,
+        triggerEl: e.target.closest("button") || tradeRow.querySelector(".item-title-btn"),
       });
       return;
     }
@@ -3776,31 +4788,53 @@
       openInspector({
         urlName: watchRow.dataset.url,
         itemName: watchRow.dataset.name,
+        triggerEl: e.target.closest("button") || watchRow.querySelector(".item-title-btn"),
       });
     }
   }
 
+  document.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest(".autocomplete-wrap") && els.tradeItemDropdown && !els.tradeItemDropdown.hidden) {
+      closeTradeDropdown();
+    }
+  });
+
   document.addEventListener("click", (e) => {
+    if (!e.target.closest(".autocomplete-wrap") && els.tradeItemDropdown && !els.tradeItemDropdown.hidden) {
+      closeTradeDropdown();
+    }
+    if (!e.target.closest("[data-del-preset-id], [data-del-trade-id], [data-del-catalyst-id]")) {
+      disarmAllDeletes();
+    }
+
     const actionBtn = e.target.closest("[data-action]");
     if (actionBtn) {
       const act = actionBtn.dataset.action;
       if (act === "refresh-catalog") refreshCatalog();
-      if (act === "goto-scanner") switchTab("scanner");
+      if (act === "goto-scanner") switchTab("scanner", "scanner");
       if (act === "quick-scan-prime") quickScanPrimeSample();
       if (act === "pin-starter-sets") pinStarterPrimeSets();
+      if (act === "reset-spread-filters") resetSpreadFilters();
+      if (act === "reset-arb-filters") resetArbitrageFilters();
+      if (act === "reset-val-filters") resetValuationFilters();
       return;
     }
     handleDelegatedActivation(e);
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && state.inspector.open) {
-      closeInspector();
-      return;
-    }
-    if ((e.key === "Enter" || e.key === " ") && e.target.matches("tr.trade-row")) {
-      e.preventDefault();
-      handleDelegatedActivation(e);
+    if (e.key === "Escape") {
+      if (els.tradeItemDropdown && !els.tradeItemDropdown.hidden) {
+        closeTradeDropdown();
+        return;
+      }
+      if (document.querySelector('[data-confirm-armed="true"]')) {
+        disarmAllDeletes();
+        return;
+      }
+      if (state.inspector.open) {
+        closeInspector();
+      }
     }
   });
 
@@ -3816,6 +4850,14 @@
   ]) {
     el.addEventListener("input", syncScanModeFields);
     el.addEventListener("change", syncScanModeFields);
+  }
+
+  if (els.cancelScanBtn) {
+    els.cancelScanBtn.addEventListener("click", () => {
+      if (state.scanAbortController) {
+        state.scanAbortController.abort();
+      }
+    });
   }
 
   els.scanForm.addEventListener("submit", async (e) => {
@@ -3856,8 +4898,20 @@
   els.calcEndoCost.addEventListener("input", updateInspectorRankCalculator);
   els.inspectorWindow.addEventListener("change", () => loadInspectorStats(false));
   els.inspectorRank.addEventListener("change", () => {
-    state.inspector.rank = Number(els.inspectorRank.value);
+    const nextRank = Number(els.inspectorRank.value);
+    state.inspector.rank = nextRank;
+    if (nextRank >= 0) {
+      state.inspector.variantLabel = `Rank ${nextRank}`;
+      els.inspectorVariant.hidden = false;
+      els.inspectorVariant.textContent = state.inspector.variantLabel;
+    } else {
+      state.inspector.variantLabel = null;
+      els.inspectorVariant.hidden = true;
+      els.inspectorVariant.textContent = "";
+    }
     renderOrderBook();
+    updateInspectorRankCalculator();
+    syncSelectedTableRows();
     loadInspectorStats(false);
   });
   els.inspectorStatsRefreshBtn.addEventListener("click", () => loadInspectorStats(true));
@@ -3866,6 +4920,8 @@
   async function init() {
     syncScanModeFields();
     syncValuationFields();
+    updateSpreadFilterBadge();
+    updateTradeFormPreview();
     renderSvgChart([]);
     await loadHealth();
     if (!state.staticMode && !state.health.ok) {
