@@ -68,6 +68,11 @@ body {
   outline-offset: 2px;
 }
 
+#inspector-title:focus,
+h2[tabindex="-1"]:focus {
+  outline: none;
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }
@@ -79,10 +84,10 @@ body {
 }
 
 .topbar-inner {
-  width: 100%;
-  min-height: 52px;
-  margin: 0;
-  padding: 6px 22px;
+  max-width: 1440px;
+  min-height: 56px;
+  margin: 0 auto;
+  padding: 8px 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -138,11 +143,11 @@ body {
   color: var(--border-strong);
 }
 
-/* App Shell & Navigation — B2 seamless edge-to-edge */
+/* App Shell & Navigation — generous breathing room */
 .app-shell {
-  width: 100%;
-  margin: 0;
-  padding: 0;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 16px 32px 32px;
 }
 
 .workspace-nav {
@@ -151,9 +156,9 @@ body {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  margin: 0;
-  padding: 0 22px;
-  background-color: var(--surface-slate);
+  margin: 0 0 18px;
+  padding: 0;
+  background-color: transparent;
   border-bottom: 1px solid var(--border-hairline);
 }
 
@@ -280,37 +285,38 @@ body {
   border-color: var(--border-strong);
 }
 
-/* Workspace Layout — B2 full-bleed hairline split */
+/* Workspace Layout — spacious two-plane B2 board */
 .workspace-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-  align-items: stretch;
-  min-height: calc(100vh - 96px);
+  gap: 20px;
+  align-items: start;
+  min-height: 0;
 }
 
 .workspace-layout.has-inspector {
-  grid-template-columns: minmax(0, 1fr) 390px;
+  grid-template-columns: minmax(0, 1fr) 416px;
 }
 
 .workspace-main {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: 20px;
 }
 
 .scanner-workspace {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: 20px;
 }
 
 .workspace-panel {
-  background-color: var(--ground-obsidian);
-  border: 0;
-  border-radius: 0;
+  background-color: var(--surface-slate);
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
   padding: 0;
+  overflow: hidden;
   min-width: 0;
 }
 
@@ -320,9 +326,9 @@ body {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  padding: 12px 22px;
+  padding: 16px 24px;
   border-bottom: 1px solid var(--border-hairline);
-  background-color: var(--ground-obsidian);
+  background-color: var(--surface-slate);
 }
 
 .panel-title-group {
@@ -415,8 +421,8 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 10px 14px;
-  padding: 10px 22px;
+  gap: 12px 16px;
+  padding: 14px 24px;
   background-color: var(--ground-obsidian);
   border-bottom: 1px solid var(--border-hairline);
 }
@@ -439,8 +445,12 @@ body {
   border-top: 1px solid var(--border-hairline);
 }
 
+.data-table td .badge {
+  margin-left: 6px;
+}
+
 .scanner-form {
-  padding: 16px 22px;
+  padding: 20px 24px;
   display: flex;
   flex-direction: column;
   gap: var(--space-lg);
@@ -766,17 +776,17 @@ select:hover {
 
 .data-table th:first-child,
 .data-table td:first-child {
-  padding-left: 22px;
+  padding-left: 24px;
 }
 
 .data-table th:last-child,
 .data-table td:last-child {
-  padding-right: 22px;
+  padding-right: 24px;
 }
 
 .data-table td,
 .mini-table td {
-  padding: 13px 14px;
+  padding: 14px 14px;
   border-bottom: 1px solid var(--border-hairline);
   vertical-align: middle;
 }
@@ -1183,13 +1193,12 @@ select:hover {
   gap: var(--space-sm);
 }
 
-/* Inspector Drawer — B2 docked hairline rail */
+/* Inspector Drawer — spacious docked panel */
 .inspector-panel {
   background-color: var(--surface-slate);
-  border: 0;
-  border-left: 1px solid var(--border-hairline);
-  border-radius: 0;
-  padding: 20px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+  padding: 20px 22px;
   min-width: 0;
 }
 
@@ -1244,8 +1253,13 @@ select:hover {
 .inspector-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: 8px;
   flex-wrap: wrap;
+  width: 100%;
+}
+
+.inspector-actions #inspector-refresh-btn {
+  margin-left: auto;
 }
 
 .inspector-section {
@@ -1836,7 +1850,7 @@ select:hover {
   align-items: center;
   flex-wrap: wrap;
   gap: 16px;
-  padding: 7px 22px;
+  padding: 8px 24px;
   font-size: 11px;
   color: var(--ink-muted);
   border-bottom: 1px solid var(--border-hairline);
