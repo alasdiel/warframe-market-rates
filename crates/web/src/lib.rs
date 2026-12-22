@@ -10,7 +10,7 @@ use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use futures_util::stream::{self, Stream};
 use serde::{Deserialize, Serialize};
@@ -22,16 +22,17 @@ use wfm_core::{
     AnalyticsQuery, ArbitrageQuery, ArbitrageSort, ArbitrageTradesResponse, CATALYST_FEED_TTL_SECS,
     CatalogItem, CatalystOccurrence, CatalystRefreshReport, CatalystsResponse, CooldownConfig,
     CooldownError, CreateCatalystRequest, CreateTradeLogRequest, DEFAULT_WS_URL,
-    DucatAnalyticsResponse, EndoAnalyticsResponse, ExternalFeedUrls, HistoricalImportReport,
-    LiveStreamManager, MarketStore, ModRarity, OnlineScope, OrdersResponse,
-    PortfolioTradesResponse, RankUpgradeQuery, RankUpgradesResponse, RecurrenceStatus,
-    RelicAnalyticsResponse, RequestCooldown, ScanPreset, ScanReport, ScanRequest, SeriesQuery,
-    SpreadQuery, SpreadSort, SpreadTradesResponse, StatsResponse, StreamEvent, StreamStatus,
-    TradeLogEntry, WatchlistEntry, WatchlistImportPayload, WatchlistImportReport,
-    WatchlistItemStatus, WfmClient, WsConfig, arbitrage_to_csv, compute_arbitrage_opportunities,
-    compute_ayatan_endo, compute_ducat_efficiency, compute_rank_upgrade_opportunities,
-    compute_relic_refinement_spreads, compute_spread_opportunities, filter_orders,
-    refresh_catalyst_feeds, run_scan, spreads_to_csv, summarize,
+    DucatAnalyticsResponse, EndoAnalyticsResponse, ExternalFeedUrls, FarmResponse,
+    HistoricalImportReport, LiveStreamManager, MarketStore, ModRarity, OnlineScope, OrdersResponse,
+    OwnedItemEntry, PortfolioTradesResponse, RankUpgradeQuery, RankUpgradesResponse,
+    RecurrenceStatus, RelicAnalyticsResponse, RelicEvResponse, RequestCooldown, ScanPreset,
+    ScanReport, ScanRequest, SeriesQuery, SpreadQuery, SpreadSort, SpreadTradesResponse,
+    StatsResponse, StreamEvent, StreamStatus, TradeLogEntry, WatchlistEntry,
+    WatchlistImportPayload, WatchlistImportReport, WatchlistItemStatus, WfmClient, WsConfig,
+    arbitrage_to_csv, compute_arbitrage_opportunities, compute_ayatan_endo,
+    compute_ducat_efficiency, compute_farm_opportunities, compute_rank_upgrade_opportunities,
+    compute_relic_ev, compute_relic_refinement_spreads, compute_spread_opportunities,
+    filter_orders, refresh_catalyst_feeds, run_scan, spreads_to_csv, summarize,
 };
 
 pub mod export;
@@ -500,6 +501,10 @@ pub fn build_api_router(state: AppState) -> Router {
         .route("/api/catalysts/overdue", get(list_overdue_catalysts))
         .route("/api/catalysts/{id}", delete(delete_catalyst))
         .route("/api/orders/{url_name}", get(get_orders))
+        .route("/api/farm", get(get_farm))
+        .route("/api/farm/relics", get(get_farm_relics))
+        .route("/api/owned", get(list_owned))
+        .route("/api/owned/{url_name}", put(set_owned))
         .with_state(state)
         .layer(cors)
 }
@@ -1343,6 +1348,40 @@ async fn get_orders(
         fetched_at,
         orders,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+struct SetOwnedBody {
+    quantity: i64,
+}
+
+async fn get_farm(
+    State(state): State<AppState>,
+    Query(params): Query<OrdersParams>,
+) -> Result<Json<FarmResponse>, AppError> {
+    let resp = compute_farm_opportunities(&state.store, params.status)?;
+    Ok(Json(resp))
+}
+
+async fn get_farm_relics(
+    State(state): State<AppState>,
+    Query(params): Query<OrdersParams>,
+) -> Result<Json<RelicEvResponse>, AppError> {
+    let resp = compute_relic_ev(&state.store, params.status)?;
+    Ok(Json(resp))
+}
+
+async fn list_owned(State(state): State<AppState>) -> Result<Json<Vec<OwnedItemEntry>>, AppError> {
+    Ok(Json(state.store.list_owned_items()?))
+}
+
+async fn set_owned(
+    State(state): State<AppState>,
+    AxumPath(url_name): AxumPath<String>,
+    Json(body): Json<SetOwnedBody>,
+) -> Result<Json<OwnedItemEntry>, AppError> {
+    let qty = body.quantity.max(0);
+    Ok(Json(state.store.set_owned_quantity(&url_name, qty)?))
 }
 
 #[cfg(test)]

@@ -31,7 +31,11 @@
   };
 
   const state = {
-    activeTab: "spreads",
+    activeTab: "farm",
+    activeFarmMode: "missions",
+    farm: [],
+    farmRelics: [],
+    ownedMap: new Map(),
     activeScannerSubTab: "scanner",
     selectedPresetId: null,
     staticMode: false,
@@ -81,6 +85,7 @@
       refreshTimer: null,
     },
     requests: {
+      farm: { id: 0, ctrl: null },
       spreads: { id: 0, ctrl: null },
       arbitrage: { id: 0, ctrl: null },
       valuations: { id: 0, ctrl: null },
@@ -115,6 +120,19 @@
   };
 
   const els = {
+    tabCountFarm: document.getElementById("tab-count-farm"),
+    viewFarm: document.getElementById("view-farm"),
+    farmSubtabButtons: Array.from(document.querySelectorAll("[data-farm-mode]")),
+    farmCountLabel: document.getElementById("farm-count-label"),
+    farmStatus: document.getElementById("farm-status"),
+    farmCategory: document.getElementById("farm-category"),
+    farmTableWrap: document.getElementById("farm-table-wrap"),
+    farmThead: document.getElementById("farm-thead"),
+    farmTbody: document.getElementById("farm-tbody"),
+    spreadBudget: document.getElementById("spread-budget"),
+    inspectorOwnedDec: document.getElementById("inspector-owned-dec"),
+    inspectorOwnedVal: document.getElementById("inspector-owned-val"),
+    inspectorOwnedInc: document.getElementById("inspector-owned-inc"),
     liveStreamPill: document.getElementById("live-stream-pill"),
     liveStreamStatus: document.getElementById("live-stream-status"),
     liveStreamBtn: document.getElementById("live-stream-btn"),
@@ -960,6 +978,7 @@
       btn.setAttribute("aria-selected", active ? "true" : "false");
       btn.setAttribute("tabindex", active ? "0" : "-1");
     }
+    if (els.viewFarm) els.viewFarm.hidden = tabName !== "farm";
     els.viewSpreads.hidden = tabName !== "spreads";
     els.viewArbitrage.hidden = tabName !== "arbitrage";
     els.viewValuations.hidden = tabName !== "valuations";
@@ -967,6 +986,7 @@
     els.viewScanner.hidden = tabName !== "scanner";
     els.viewCatalysts.hidden = tabName !== "catalysts";
 
+    if (tabName === "farm") loadFarm();
     if (tabName === "spreads") loadSpreads();
     if (tabName === "arbitrage") loadArbitrage();
     if (tabName === "valuations") loadValuations();
@@ -1587,12 +1607,14 @@
     try {
       const data = await apiJson(apiUrl(`./api/trades/spreads?${qs}`), { signal });
       if (!isCurrentRequest("spreads", id)) return;
-      state.spreads = Array.isArray(data.opportunities) ? data.opportunities : [];
+      const maxBuy = els.spreadBudget ? Number(els.spreadBudget.value || 0) : 0;
+      const rawSpreads = Array.isArray(data.opportunities) ? data.opportunities : [];
+      state.spreads = maxBuy > 0 ? rawSpreads.filter((op) => Number(op.best_buy || 0) <= maxBuy) : rawSpreads;
       els.tabCountSpreads.textContent = String(state.spreads.length);
       const qty = Math.max(1, Number(els.spreadQty.value || 1));
       els.spreadsSummary.textContent = `${state.spreads.length} opportunities (${data.status || els.spreadStatus.value}${
         qty > 1 ? `, ${qty}x depth` : ""
-      })`;
+      }${maxBuy > 0 ? `, <= ${maxBuy}p buy` : ""})`;
       renderSpreads();
     } catch (err) {
       if (err?.name === "AbortError") return;
@@ -1675,9 +1697,18 @@
           }
         }
 
+        const rowTint =
+          vs90 !== null && vs90 !== undefined
+            ? Number(vs90) <= -5
+              ? "tint-cheap"
+              : Number(vs90) >= 10
+              ? "tint-high"
+              : ""
+            : "";
+
         return `
           <tr
-            class="trade-row"
+            class="trade-row ${rowTint}"
             data-spread-inspect="true"
             data-url="${esc(op.url_name)}"
             data-name="${esc(op.item_name)}"
@@ -3844,6 +3875,7 @@
       els.inspectorVariant.hidden = true;
       els.inspectorVariant.textContent = "";
     }
+    syncInspectorOwnedUi();
     renderInspectorMetaBadges();
     ensureInspectorAnalyticsCache(state.inspector.status, urlName);
     updateInspectorPinButton();
@@ -4916,6 +4948,197 @@
   });
   els.inspectorStatsRefreshBtn.addEventListener("click", () => loadInspectorStats(true));
 
+  // B2 Farm-First & Local Owned Inventory (zero memory reading)
+  function syncInspectorOwnedUi() {
+    if (!els.inspectorOwnedVal) return;
+    const slug = state.inspector.urlName;
+    const qty = slug ? Number(state.ownedMap.get(slug) || 0) : 0;
+    els.inspectorOwnedVal.textContent = `Own ${qty}`;
+  }
+
+  async function loadOwned() {
+    if (state.staticMode) return;
+    try {
+      const items = await apiJson(apiUrl("./api/owned"));
+      const map = new Map();
+      if (Array.isArray(items)) {
+        for (const it of items) {
+          if (it && it.url_name && Number(it.quantity) > 0) {
+            map.set(it.url_name, Number(it.quantity));
+          }
+        }
+      }
+      state.ownedMap = map;
+      syncInspectorOwnedUi();
+    } catch {
+      // Optional local inventory table; non-blocking.
+    }
+  }
+
+  async function adjustOwned(delta) {
+    const slug = state.inspector.urlName;
+    if (!slug || state.staticMode) return;
+    const prev = Number(state.ownedMap.get(slug) || 0);
+    const next = Math.max(0, prev + delta);
+    try {
+      const saved = await apiJson(apiUrl(`./api/owned/${encodeURIComponent(slug)}`), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quantity: next }),
+      });
+      if (Number(saved.quantity) > 0) {
+        state.ownedMap.set(slug, Number(saved.quantity));
+      } else {
+        state.ownedMap.delete(slug);
+      }
+      syncInspectorOwnedUi();
+      setStatus(`Owned ${state.inspector.itemName || slug}: ${saved.quantity}`, "normal");
+    } catch (err) {
+      setStatus(`Failed to update owned count: ${err.message}`, "error");
+    }
+  }
+
+  async function loadFarm() {
+    if (!els.viewFarm || !els.farmTbody) return;
+    if (state.staticMode) {
+      els.farmThead.innerHTML = `<tr><th scope="col">Farm</th></tr>`;
+      els.farmTbody.innerHTML = `<tr><td class="empty-cell">Farm EV requires live local SQLite data. Run the desktop app or local server.</td></tr>`;
+      if (els.farmCountLabel) els.farmCountLabel.textContent = "Static mode";
+      return;
+    }
+    const status = els.farmStatus ? els.farmStatus.value : "ingame";
+    const { id, signal } = beginRequest("farm");
+    try {
+      if (state.activeFarmMode === "relics") {
+        const data = await apiJson(apiUrl(`./api/farm/relics?status=${encodeURIComponent(status)}`), { signal });
+        if (!isCurrentRequest("farm", id)) return;
+        state.farmRelics = Array.isArray(data.items) ? data.items : [];
+        if (els.tabCountFarm) els.tabCountFarm.textContent = String(state.farmRelics.length);
+        renderFarmRelics();
+      } else {
+        const data = await apiJson(apiUrl(`./api/farm?status=${encodeURIComponent(status)}`), { signal });
+        if (!isCurrentRequest("farm", id)) return;
+        state.farm = Array.isArray(data.items) ? data.items : [];
+        if (els.tabCountFarm) els.tabCountFarm.textContent = String(state.farm.length);
+        renderFarm();
+      }
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      if (!isCurrentRequest("farm", id)) return;
+      setStatus(`Failed to load farm data: ${err.message}`, "error");
+    }
+  }
+
+  function renderFarm() {
+    if (!els.farmThead || !els.farmTbody) return;
+    const cat = els.farmCategory ? els.farmCategory.value : "";
+    const list = state.farm.filter((f) => !cat || f.category === cat);
+    if (els.farmCountLabel) els.farmCountLabel.textContent = `${list.length} sources`;
+    els.farmThead.innerHTML = `
+      <tr>
+        <th scope="col">Source</th>
+        <th scope="col">Mode</th>
+        <th scope="col" class="num">Est. p/hr</th>
+        <th scope="col" class="num">Pace</th>
+        <th scope="col" class="num">vs 90d avg</th>
+        <th scope="col">Cached drops</th>
+      </tr>
+    `;
+    els.farmTbody.innerHTML = list
+      .map((f) => {
+        const vs90 = f.avg_vs_90d_pct;
+        const tint =
+          vs90 !== null && vs90 !== undefined
+            ? vs90 <= -5
+              ? "tint-cheap"
+              : vs90 >= 10
+              ? "tint-high"
+              : ""
+            : "";
+        const vs90Cls = vs90 !== null && vs90 !== undefined ? (vs90 <= -5 ? "val-profit" : vs90 >= 10 ? "val-loss" : "") : "val-muted";
+        const pphText = f.est_plat_per_hr !== null && f.est_plat_per_hr !== undefined ? `${fmtNum(f.est_plat_per_hr, 0)} p/hr` : "Scan needed";
+        const dropsSummary = (f.drops || [])
+          .map((d) => `${esc(d.item_name)}${d.best_sell_plat !== null ? ` (${esc(d.best_sell_plat)}p)` : ""}`)
+          .join(" · ");
+        return `
+          <tr class="trade-row ${tint}" data-inspect-url="${esc((f.drops && f.drops[0] && f.drops[0].url_name) || "")}" data-inspect-name="${esc((f.drops && f.drops[0] && f.drops[0].item_name) || f.name)}">
+            <td><strong>${esc(f.name)}</strong> <span class="badge badge-accent">0p</span></td>
+            <td>${esc(f.mode)}</td>
+            <td class="num tabular ${f.est_plat_per_hr !== null ? "val-profit" : "val-muted"}">${esc(pphText)}</td>
+            <td class="num tabular">${esc(f.pace_label)}</td>
+            <td class="num tabular ${vs90Cls}">${vs90 !== null && vs90 !== undefined ? esc(fmtPct(vs90, true)) : "n/a"}</td>
+            <td class="meta-text">${dropsSummary}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  function renderFarmRelics() {
+    if (!els.farmThead || !els.farmTbody) return;
+    const cat = els.farmCategory ? els.farmCategory.value : "";
+    const list = state.farmRelics.filter((r) => !cat || r.era.toLowerCase() === cat.toLowerCase());
+    if (els.farmCountLabel) els.farmCountLabel.textContent = `${list.length} relics`;
+    els.farmThead.innerHTML = `
+      <tr>
+        <th scope="col">Relic</th>
+        <th scope="col" class="num">Intact sell</th>
+        <th scope="col" class="num">Rad avg drop</th>
+        <th scope="col" class="num">Diff</th>
+        <th scope="col">Best option</th>
+        <th scope="col">Drops</th>
+      </tr>
+    `;
+    els.farmTbody.innerHTML = list
+      .map((r) => {
+        const diffCls = r.diff_plat !== null ? (r.diff_plat >= 10 ? "val-profit" : r.diff_plat < 0 ? "val-loss" : "") : "val-muted";
+        const dropsSummary = (r.drops || [])
+          .map((d) => `${esc(d.item_name)}${d.best_sell_plat !== null ? ` (${esc(d.best_sell_plat)}p)` : ""}`)
+          .join(" · ");
+        return `
+          <tr class="trade-row" data-inspect-url="${esc(r.url_name)}" data-inspect-name="${esc(r.name)} Relic">
+            <td><strong>${esc(r.name)}</strong></td>
+            <td class="num tabular">${r.intact_best_sell_plat !== null ? `${esc(r.intact_best_sell_plat)}p` : "n/a"}</td>
+            <td class="num tabular">${r.radiant_ev_plat !== null ? `${esc(fmtNum(r.radiant_ev_plat, 1))}p` : "n/a"}</td>
+            <td class="num tabular ${diffCls}">${r.diff_plat !== null ? `${r.diff_plat >= 0 ? "+" : ""}${esc(fmtNum(r.diff_plat, 1))}p` : "n/a"}</td>
+            <td class="${r.recommendation === "Crack Rad" ? "val-profit" : "val-muted"}">${esc(r.recommendation)}</td>
+            <td class="meta-text">${dropsSummary}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  for (const btn of els.farmSubtabButtons) {
+    btn.addEventListener("click", () => {
+      state.activeFarmMode = btn.dataset.farmMode || "missions";
+      for (const b of els.farmSubtabButtons) {
+        const active = b === btn;
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-selected", active ? "true" : "false");
+        b.setAttribute("tabindex", active ? "0" : "-1");
+      }
+      if (els.farmCategory) {
+        if (state.activeFarmMode === "relics") {
+          els.farmCategory.innerHTML = `<option value="">All eras</option><option value="Axi">Axi</option><option value="Neo">Neo</option><option value="Meso">Meso</option>`;
+        } else {
+          els.farmCategory.innerHTML = `<option value="">All</option><option value="mission">Relic runs</option><option value="arcane">Arcanes</option><option value="mod">Mods</option>`;
+        }
+      }
+      loadFarm();
+    });
+  }
+  if (els.farmStatus) els.farmStatus.addEventListener("change", loadFarm);
+  if (els.farmCategory) {
+    els.farmCategory.addEventListener("change", () => {
+      if (state.activeFarmMode === "relics") renderFarmRelics();
+      else renderFarm();
+    });
+  }
+  if (els.spreadBudget) els.spreadBudget.addEventListener("change", loadSpreads);
+  if (els.inspectorOwnedDec) els.inspectorOwnedDec.addEventListener("click", () => adjustOwned(-1));
+  if (els.inspectorOwnedInc) els.inspectorOwnedInc.addEventListener("click", () => adjustOwned(1));
+
   // Initial Load
   async function init() {
     syncScanModeFields();
@@ -4928,13 +5151,14 @@
       return;
     }
     await Promise.all([
+      loadOwned(),
       loadWatchlist(),
       loadCatalysts(),
       loadPresets(),
       loadTradeLog(),
       syncStreamStatusOnInit(),
     ]);
-    await Promise.all([loadSpreads(), loadArbitrage(), loadValuations()]);
+    await Promise.all([loadFarm(), loadSpreads(), loadArbitrage(), loadValuations()]);
   }
 
   init();

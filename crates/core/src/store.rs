@@ -246,6 +246,12 @@ impl MarketStore {
                 fetched_at   INTEGER NOT NULL,
                 payload_json TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS owned_items (
+                url_name   TEXT PRIMARY KEY,
+                quantity   INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            );
             ",
         )?;
 
@@ -1668,6 +1674,55 @@ impl MarketStore {
         let conn = self.conn.lock().expect("store mutex poisoned");
         let removed = conn.execute("DELETE FROM catalyst_occurrences WHERE id = ?1", params![id])?;
         Ok(removed > 0)
+    }
+
+    pub fn list_owned_items(&self) -> Result<Vec<crate::farm::OwnedItemEntry>> {
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT url_name, quantity, updated_at FROM owned_items WHERE quantity > 0 ORDER BY url_name ASC",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(crate::farm::OwnedItemEntry {
+                    url_name: row.get(0)?,
+                    quantity: row.get(1)?,
+                    updated_at: row.get(2)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn set_owned_quantity(&self, url_name: &str, quantity: i64) -> Result<crate::farm::OwnedItemEntry> {
+        let slug = url_name.trim().to_ascii_lowercase();
+        if slug.is_empty() {
+            return Err(Error::InvalidInput("url_name cannot be empty".to_string()));
+        }
+        let now = epoch_now();
+        let conn = self.conn.lock().expect("store mutex poisoned");
+        if quantity <= 0 {
+            conn.execute("DELETE FROM owned_items WHERE url_name = ?1", params![slug])?;
+            return Ok(crate::farm::OwnedItemEntry {
+                url_name: slug,
+                quantity: 0,
+                updated_at: now,
+            });
+        }
+        conn.execute(
+            "
+            INSERT INTO owned_items (url_name, quantity, updated_at)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT(url_name) DO UPDATE SET
+                quantity = excluded.quantity,
+                updated_at = excluded.updated_at
+            ",
+            params![slug, quantity, now],
+        )?;
+        Ok(crate::farm::OwnedItemEntry {
+            url_name: slug,
+            quantity,
+            updated_at: now,
+        })
     }
 
     pub fn upsert_synced_catalysts(&self, rows: &[SeedCatalystRow]) -> Result<usize> {

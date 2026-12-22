@@ -2,6 +2,7 @@ pub mod catalysts;
 pub mod client;
 pub mod cooldown;
 pub mod export_csv;
+pub mod farm;
 pub mod models;
 pub mod scanner;
 pub mod store;
@@ -16,6 +17,10 @@ pub use catalysts::{
 pub use client::{API_BASE_V1, API_BASE_V2, DEFAULT_RPS, DEFAULT_USER_AGENT, WfmClient};
 pub use cooldown::{CooldownConfig, CooldownError, RequestCooldown, cooldown_message};
 pub use export_csv::{arbitrage_to_csv, spreads_to_csv};
+pub use farm::{
+    FarmDropItem, FarmOpportunity, FarmResponse, OwnedItemEntry, RelicDropValue, RelicEvEntry,
+    RelicEvResponse, compute_farm_opportunities, compute_relic_ev,
+};
 pub use models::{
     AnalyticsQuery, ArbitragePartBreakdown, ArbitrageQuery, ArbitrageSort, ArbitrageTradesResponse,
     AyatanEndoEntry, CatalogItem, CatalystCategory, CatalystOccurrence, CatalystRefreshReport,

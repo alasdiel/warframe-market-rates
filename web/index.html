@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Warframe Market Trends</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none'%3E%3Cpath d='M14 2L25 14L14 26L3 14L14 2Z' stroke='%23e2a84b' stroke-width='2'/%3E%3Cpath d='M14 7L20 14L14 21L8 14L14 7Z' stroke='%23f0ece4' stroke-width='1.5'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none'%3E%3Cpath d='M14 2L25 14L14 26L3 14L14 2Z' stroke='%23f2c15a' stroke-width='2'/%3E%3Cpath d='M14 7L20 14L14 21L8 14L14 7Z' stroke='%23f6f2e9' stroke-width='1.5'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -56,13 +56,26 @@
     <nav class="workspace-nav" aria-label="Trading Views">
       <div class="tab-list" role="tablist" aria-label="Dashboard sections">
         <button
-          id="tab-spreads"
+          id="tab-farm"
           type="button"
           role="tab"
           aria-selected="true"
-          aria-controls="view-spreads"
+          aria-controls="view-farm"
           class="tab-btn is-active"
+          data-tab="farm"
+        >
+          <span>Farm</span>
+          <span id="tab-count-farm" class="tab-count tabular">0</span>
+        </button>
+        <button
+          id="tab-spreads"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="view-spreads"
+          class="tab-btn"
           data-tab="spreads"
+          tabindex="-1"
         >
           <span>Spread Flips</span>
           <span id="tab-count-spreads" class="tab-count tabular">0</span>
@@ -137,12 +150,67 @@
 
     <div id="workspace-layout" class="workspace-layout">
       <main class="workspace-main">
+        <!-- View 0: Farm (0p Capital / Missions & Relics EV) -->
+        <section
+          id="view-farm"
+          role="tabpanel"
+          aria-labelledby="tab-farm"
+          class="workspace-panel"
+        >
+          <div class="panel-head">
+            <div class="panel-heading-block">
+              <h2>Farm</h2>
+            </div>
+            <div class="panel-meta">
+              <div class="segmented-control" role="tablist" aria-label="Farm mode">
+                <button id="farm-subtab-missions" type="button" role="tab" aria-selected="true" class="seg-btn is-active" data-farm-mode="missions">Missions</button>
+                <button id="farm-subtab-relics" type="button" role="tab" aria-selected="false" class="seg-btn" data-farm-mode="relics" tabindex="-1">Relics (Crack vs Sell)</button>
+              </div>
+              <span id="farm-count-label" class="meta-text tabular">0 sources</span>
+            </div>
+          </div>
+
+          <form id="farm-filters" class="filter-bar">
+            <div class="field">
+              <label for="farm-status">Trader Status</label>
+              <select id="farm-status">
+                <option value="ingame">In-Game Only</option>
+                <option value="online">Online + In-Game</option>
+                <option value="all">All Statuses</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="farm-category">Category</label>
+              <select id="farm-category">
+                <option value="">All</option>
+                <option value="mission">Relic runs</option>
+                <option value="arcane">Arcanes</option>
+                <option value="mod">Mods</option>
+              </select>
+            </div>
+          </form>
+
+          <div class="tint-legend" aria-label="Row color legend">
+            <span class="tint-legend-item"><i class="tint-swatch is-cheap" aria-hidden="true"></i>Below 90d avg</span>
+            <span class="tint-legend-item"><i class="tint-swatch is-high" aria-hidden="true"></i>Above 90d avg</span>
+            <span class="tint-legend-item"><i class="tint-swatch is-selected" aria-hidden="true"></i>Selected</span>
+          </div>
+
+          <div id="farm-table-wrap" class="table-scroll">
+            <table class="data-table" aria-label="Zero-capital farming opportunities">
+              <thead id="farm-thead"></thead>
+              <tbody id="farm-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
         <!-- View 1: Spread Flips -->
         <section
           id="view-spreads"
           role="tabpanel"
           aria-labelledby="tab-spreads"
           class="workspace-panel"
+          hidden
         >
           <div class="panel-head">
             <div class="panel-title-group">
@@ -228,8 +296,23 @@
                   <option value="ayatan_sculpture">Ayatan</option>
                 </select>
               </div>
+              <div class="field">
+                <label for="spread-budget">Max Buy-In</label>
+                <select id="spread-budget">
+                  <option value="0">Any budget</option>
+                  <option value="25">&le; 25p</option>
+                  <option value="50">&le; 50p</option>
+                  <option value="150">&le; 150p</option>
+                </select>
+              </div>
             </div>
           </form>
+
+          <div class="tint-legend" aria-label="Row color legend">
+            <span class="tint-legend-item"><i class="tint-swatch is-cheap" aria-hidden="true"></i>Below 90d avg</span>
+            <span class="tint-legend-item"><i class="tint-swatch is-high" aria-hidden="true"></i>Above 90d avg</span>
+            <span class="tint-legend-item"><i class="tint-swatch is-selected" aria-hidden="true"></i>Selected</span>
+          </div>
 
           <div id="spreads-empty" class="empty-state" hidden>
             <h3>No spread opportunities cached yet</h3>
@@ -913,6 +996,11 @@
         <div class="inspector-toolbar">
           <span id="inspector-fetched-at" class="meta-text tabular">Not fetched yet</span>
           <div class="inspector-actions">
+            <div class="owned-stepper" role="group" aria-label="Owned quantity">
+              <button id="inspector-owned-dec" type="button" class="owned-stepper-btn" aria-label="Decrease owned quantity">&minus;</button>
+              <span id="inspector-owned-val" class="owned-stepper-val tabular">Own 0</span>
+              <button id="inspector-owned-inc" type="button" class="owned-stepper-btn" aria-label="Increase owned quantity">+</button>
+            </div>
             <button id="inspector-log-trade-btn" type="button" class="btn btn-secondary">Log Trade</button>
             <button id="inspector-pin-btn" type="button" class="btn btn-secondary">Pin</button>
             <button id="inspector-refresh-btn" type="button" class="btn btn-primary">Refresh Orders</button>
