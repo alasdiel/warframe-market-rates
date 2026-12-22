@@ -123,6 +123,8 @@
     tabCountFarm: document.getElementById("tab-count-farm"),
     viewFarm: document.getElementById("view-farm"),
     farmSubtabButtons: Array.from(document.querySelectorAll("[data-farm-mode]")),
+    farmScanAllBtn: document.getElementById("farm-scan-all-btn"),
+    farmSeed90dBtn: document.getElementById("farm-seed-90d-btn"),
     farmCountLabel: document.getElementById("farm-count-label"),
     farmStatus: document.getElementById("farm-status"),
     farmCategory: document.getElementById("farm-category"),
@@ -5134,6 +5136,76 @@
       }
       loadFarm();
     });
+  }
+  async function scanAllFarmItems({ includeStats = false, ttlSeconds = 600, triggerBtn = null, idleLabel = "Scan Farms" } = {}) {
+    if (state.staticMode || state.scanBusy) return;
+    const slugSet = new Set();
+    if (state.farm.length === 0) {
+      await loadFarm();
+    }
+    for (const f of state.farm || []) {
+      for (const d of f.drops || []) {
+        if (d.url_name) slugSet.add(d.url_name);
+      }
+    }
+    if (state.farmRelics.length === 0) {
+      try {
+        const status = els.farmStatus ? els.farmStatus.value : "ingame";
+        const relicsData = await apiJson(apiUrl(`./api/farm/relics?status=${encodeURIComponent(status)}`));
+        state.farmRelics = Array.isArray(relicsData.items) ? relicsData.items : [];
+      } catch {
+        // Non-blocking: still scan mission drops.
+      }
+    }
+    for (const r of state.farmRelics || []) {
+      if (r.url_name) slugSet.add(r.url_name);
+      for (const d of r.drops || []) {
+        if (d.url_name) slugSet.add(d.url_name);
+      }
+    }
+    const urlNames = Array.from(slugSet);
+    if (urlNames.length === 0) {
+      setStatus("No farm items available to scan.", "normal");
+      return;
+    }
+    if (els.farmScanAllBtn) els.farmScanAllBtn.disabled = true;
+    if (els.farmSeed90dBtn) els.farmSeed90dBtn.disabled = true;
+    if (triggerBtn) triggerBtn.textContent = includeStats ? "Seeding…" : "Scanning…";
+    try {
+      await executeScan({
+        mode: "items",
+        url_names: urlNames,
+        include_set_parts: false,
+        include_stats: includeStats,
+        ttl_seconds: ttlSeconds,
+        force_refresh: false,
+      });
+    } finally {
+      if (els.farmScanAllBtn) els.farmScanAllBtn.disabled = false;
+      if (els.farmSeed90dBtn) els.farmSeed90dBtn.disabled = false;
+      if (triggerBtn) triggerBtn.textContent = idleLabel;
+    }
+  }
+
+  if (els.farmScanAllBtn) {
+    els.farmScanAllBtn.addEventListener("click", () =>
+      scanAllFarmItems({
+        includeStats: false,
+        ttlSeconds: 600,
+        triggerBtn: els.farmScanAllBtn,
+        idleLabel: "Scan Farms",
+      })
+    );
+  }
+  if (els.farmSeed90dBtn) {
+    els.farmSeed90dBtn.addEventListener("click", () =>
+      scanAllFarmItems({
+        includeStats: true,
+        ttlSeconds: 3600,
+        triggerBtn: els.farmSeed90dBtn,
+        idleLabel: "Seed 90d",
+      })
+    );
   }
   if (els.farmStatus) els.farmStatus.addEventListener("change", loadFarm);
   if (els.farmCategory) {
